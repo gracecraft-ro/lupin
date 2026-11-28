@@ -19,7 +19,7 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from importlib import resources
 from unittest import mock
-from urllib.parse import parse_qs, quote, unquote, urlsplit
+from urllib.parse import parse_qs, quote, unquote, urlencode, urlsplit
 from xml.etree import ElementTree
 
 import pytest
@@ -2944,6 +2944,54 @@ def test_do_post_non_utf8_body_returns_clean_400(redis_port, flush_redis):
         )
 
     assert response.startswith(b"HTTP/1.0 400") or response.startswith(b"HTTP/1.1 400")
+
+
+def test_do_post_doc_save_keeps_a_200000_character_doc(tmp_path, monkeypatch):
+    """A doc of 200,000 characters is saved in full (its body is about 2.4 MB)."""
+    monkeypatch.setattr(serve, "CODE_DIR", str(tmp_path))
+    _make_repo(tmp_path, "widgets")
+    text = "\U0001F600" * 200_000
+    body = urlencode({"repo": "widgets", "text": text}).encode("ascii")
+    with _live_dashboard({}) as port:
+        response = _raw_post(
+            port,
+            "/repos/doc/save",
+            {"Content-Length": str(len(body))},
+            body,
+        )
+
+    assert response.startswith(b"HTTP/1.0 303") or response.startswith(b"HTTP/1.1 303")
+    saved = tmp_path / "widgets" / "docs" / "delegation-loop.md"
+    assert saved.read_text(encoding="utf-8") == text
+
+
+def test_do_post_oversize_doc_save_returns_413_and_keeps_the_file(tmp_path, monkeypatch):
+    """A body over the doc limit gets a 413, and the doc does not change."""
+    monkeypatch.setattr(serve, "CODE_DIR", str(tmp_path))
+    _make_repo(tmp_path, "widgets")
+    doc_path = tmp_path / "widgets" / "docs" / "delegation-loop.md"
+    body = b"repo=widgets&text=" + b"x" * 2_500_000
+    with _live_dashboard({}) as port:
+        response = _raw_post(
+            port,
+            "/repos/doc/save",
+            {"Content-Length": str(len(body))},
+            body,
+        )
+
+    assert response.startswith(b"HTTP/1.0 413") or response.startswith(b"HTTP/1.1 413")
+    assert doc_path.read_text() == "# doc\n"
+
+
+def test_do_post_oversize_body_on_a_small_route_returns_413(redis_port, flush_redis):
+    """Other POST routes keep the 8 KiB limit: a bigger body gets a 413."""
+    body = b"a=" + b"x" * 8192
+    with _live_dashboard(_kw(redis_port)) as port:
+        response = _raw_post(
+            port, "/quest/stop", {"Content-Length": str(len(body))}, body
+        )
+
+    assert response.startswith(b"HTTP/1.0 413") or response.startswith(b"HTTP/1.1 413")
 
 
 def test_quest_state_partitions_pending_and_done(redis_port, flush_redis, monkeypatch):

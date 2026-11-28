@@ -54,6 +54,9 @@ ATTACHMENT_REDIRECT_HOST = re.compile(
 )
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
 MAX_FORM_BYTES = 8 * 1024
+DOC_MAX_CHARS = 200_000
+# Form bodies send each UTF-8 byte as %XX (3 bytes). A 4-byte character is 12 bytes.
+MAX_DOC_FORM_BYTES = 12 * DOC_MAX_CHARS + MAX_FORM_BYTES
 IMAGE_TYPES = {"image/gif", "image/jpeg", "image/png", "image/webp"}
 FAVICON = b'''<svg xmlns="http://www.w3.org/2000/svg" width="130" height="180" viewBox="0 0 13 18" shape-rendering="crispEdges">
     <rect x="6" y="0" width="1" height="1" fill="#d4c3f7"/>
@@ -4664,7 +4667,7 @@ class Handler(BaseHTTPRequestHandler):
         if not self._repo_has_doc(repo):
             self.reply(render_error("unknown repository or missing delegation doc"), 400)
             return
-        if len(text) > 200_000:
+        if len(text) > DOC_MAX_CHARS:
             self.reply(render_error("doc is too long"), 400)
             return
         doc_path = os.path.join(CODE_DIR, repo, LOOP_DOC)
@@ -5296,7 +5299,15 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             self.reply(render_error("bad Content-Length header"), 400)
             return
-        length = max(0, min(length, MAX_FORM_BYTES))
+        length = max(0, length)
+        limit = MAX_DOC_FORM_BYTES if url.path == "/repos/doc/save" else MAX_FORM_BYTES
+        if length > limit:
+            # Drain the body first: closing with it unread resets the socket, and the client never sees the 413.
+            left = length
+            while left and (chunk := self.rfile.read(min(left, 64 * 1024))):
+                left -= len(chunk)
+            self.reply(render_error("request body is too large"), 413)
+            return
         raw = self.rfile.read(length) if length else b""
         try:
             form = parse_qs(raw.decode("utf-8"))
