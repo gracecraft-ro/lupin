@@ -40,7 +40,7 @@ command while you hold a lease. It releases the lease when the command stops.
 
 ```sh
 $ lupin route prose size-m
-sonnet high
+claude high
 $ lupin acquire demo --holder me --max 1
 demo:7d023867bcbed45f
 $ lupin status
@@ -153,7 +153,7 @@ Run `lupin --help` for all commands. `lupin <command> --help` shows its options.
 
 | Job | Commands |
 | --- | --- |
-| Select a model | `route`, `classify`, `review-route`, `place` |
+| Suggest a provider | `route`, `classify`, `review-route`, `place` |
 | Model data | `fetch-models`, `fetch-benchmarks` |
 | Provider quota | `quota` |
 | Slots | `acquire`, `hold`, `release`, `status` |

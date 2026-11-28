@@ -146,7 +146,7 @@ native link, so `--dag` and `--stage blocked` show it.
 
 If you are prepared to route and reserve the issue: 
 From the issue's repository checkout, `lupin place 123 --json` classifies the
-issue, recommends a model and effort, and ranks available machines. It does
+issue, suggests a provider and effort, and ranks available machines. It does
 not claim the issue or start an agent. `lupin quota` displays the shared Redis
 snapshot and refreshes it with local provider data when this machine has
 credentials. `route()` reads quota from the local machine, so the two results
@@ -154,7 +154,7 @@ may differ.
 
 If Lupin cannot place the task, use `lupin review-route` with the issue's
 category and size. Do not ignore a reported quota wait by selecting the
-blocked model yourself.
+blocked provider yourself.
 
 When Redis fleet claims are configured, reserve the issue before dispatch:
 
@@ -184,7 +184,7 @@ Finish with a a short brief:
 - Issue number, goal, and acceptance checks.
 - Current comments and open dependencies.
 - Likely files and known parallel work.
-- Lupin's model, effort, and machine recommendation.
+- Lupin's provider, effort, and machine suggestion.
 - Claim or quest ID, machine, worktree path, and branch.
 - For a worker in a Herdr pane: agent name, workspace ID, pane ID, tab ID,
   and cwd. Read them from `herdr agent list`.

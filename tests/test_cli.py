@@ -63,7 +63,8 @@ def test_route_command_excludes_multiple_providers(monkeypatch, capsys):
 
     assert code == 0
     payload = json.loads(capsys.readouterr().out)
-    assert payload["model"] == "openai-codex/gpt-6-sol"
+    assert "model" not in payload
+    assert payload["provider"] == "openai"
 
 
 def test_run_creates_herdr_worker_metadata_and_systemd_unit(
@@ -1247,6 +1248,15 @@ def test_route_prints_a_reason_when_quota_defers(monkeypatch, capsys):
     output = capsys.readouterr().out
     assert "deferred: all allowed models are blocked by quota" in output
     assert "; wait " in output
+
+
+def test_route_plain_output_names_a_provider_not_a_model(monkeypatch, capsys):
+    result = {"model": "openai-codex/gpt-6-sol", "effort": "high"}
+    monkeypatch.setattr(cli.route_mod, "route", lambda *args, **kwargs: result)
+
+    assert cli.main(["route", "coding", "size-m"]) == 0
+
+    assert capsys.readouterr().out == "openai high\n"
 
 
 def test_route_reports_a_bad_model_tier_file(monkeypatch, tmp_path, capsys):

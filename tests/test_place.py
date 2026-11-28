@@ -198,7 +198,7 @@ def test_place_picks_the_machine_with_more_free_slots(redis_port, flush_redis):
 
     # No labels on this synthetic issue -> classify() falls back to
     # size-? -> tier2 -> "sonnet" (model-tiers.json's "coding" row).
-    assert result["model"] == "sonnet"
+    assert "model" not in result
     assert result["provider"] == "claude"
     assert result["pick"] == "mac-studio"
     by_name = {c["name"]: c for c in result["candidates"]}
@@ -354,7 +354,7 @@ def test_place_reports_a_wait_without_filtering_machines(redis_port, flush_redis
 
     result = place.place("retry backoff", _kw(redis_port))
 
-    assert result["model"] == "opus"
+    assert "model" not in result
     assert result["provider"] == "claude"
     assert result["pick"] is None
     assert result["downgraded_from"] is None
@@ -435,9 +435,9 @@ def test_place_reports_routes_downgrade_and_ranks_the_new_provider(redis_port, f
 
     result = place.place("small bmo task", _kw(redis_port))
 
-    assert result["model"] == "sonnet"
+    assert "model" not in result
     assert result["provider"] == "claude"
-    assert result["downgraded_from"] == {"model": "bmo:qwen3.8-flash-next", "effort": "low"}
+    assert result["downgraded_from"] == {"provider": "bmo", "effort": "low"}
     assert result["wait_seconds"] is None
     assert result["pick"] == "claude-backup"
 
@@ -481,7 +481,7 @@ def test_place_skips_a_machine_that_cannot_read_the_providers_quota(
 
     result = place.place("fix the retry backoff", _kw(redis_port))
 
-    assert result["model"] == "opencode-go/glm-5.3"
+    assert "model" not in result
     assert result["provider"] == "opencode-go"
     assert result["pick"] == "opencode-box"
     assert [c["name"] for c in result["candidates"]] == ["opencode-box"]
@@ -521,7 +521,7 @@ def test_place_picks_a_machine_for_bmo_without_a_quota_row(redis_port, flush_red
 
     result = place.place("write a haiku about retries", _kw(redis_port))
 
-    assert result["model"].startswith("bmo:")
+    assert "model" not in result
     assert result["provider"] == "bmo"
     assert result["pick"] is not None
     assert result["pick"] in {"mac-studio", "claude-only"}
@@ -552,7 +552,7 @@ def test_place_size_m_coding_with_readable_quota_picks_glm_on_that_machine(
 
     result = place.place("fix the retry backoff", _kw(redis_port))
 
-    assert result["model"] == "opencode-go/glm-5.3"
+    assert result["provider"] == "opencode-go"
     assert result["effort"] == "high"
     assert result["provider"] == "opencode-go"
     assert result["pick"] == "opencode-box"
@@ -673,7 +673,7 @@ def test_cli_place_excludes_claude_and_opencode_go(
 
     assert code == 0
     payload = json.loads(capsys.readouterr().out)
-    assert payload["model"] == "openai-codex/gpt-6-sol"
+    assert "model" not in payload
     assert payload["provider"] == "openai"
     assert payload["pick"] == "openai-box"
 

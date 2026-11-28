@@ -447,3 +447,26 @@ def route(
         frozenset(excluded),
         bmo_available=bmo_available,
     )
+
+
+def suggestion(choice: dict) -> dict:
+    """Return the provider-only form of a `route()` result.
+
+    Output (CLI, JSON, place, review-route) shows a provider and an effort,
+    never a model name. The model stays internal to `route()`. Deferral
+    fields (`wait_seconds`, `reason`) pass through unchanged.
+    """
+
+    def _pick(model_choice: dict) -> dict:
+        return {
+            "provider": provider_for_model(model_choice["model"]),
+            "effort": model_choice["effort"],
+        }
+
+    result = _pick(choice)
+    for key in ("wait_seconds", "reason"):
+        if key in choice:
+            result[key] = choice[key]
+    if "downgraded_from" in choice:
+        result["downgraded_from"] = _pick(choice["downgraded_from"])
+    return result

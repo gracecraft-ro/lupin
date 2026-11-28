@@ -1,9 +1,9 @@
 # lupin CTL: copy
 
 Existing commands are kept as given: `status`, `repos`, `sessions`, `enable`, `disable`, `run`, `once`, `schedule`, `pause`, `resume`, `stop`, `peek`, `attach`, plus `join` from the mockups. New commands are `roadmap`, `place`, and `quest`. `place` is new: it is not
-the existing `lupin route <category> <size>` (which still only picks a
-`{model, effort}` for a task — unchanged). `place` takes a task already
-matched to a model and decides which machine runs it. Marked **(proposed)**: those, `--dag`, `--json`, and optional `repo[#N]` on `pause`/`resume`. Rename freely.
+the existing `lupin route <category> <size>` (which only suggests a
+`{provider, effort}` for a task). `place` takes a task already
+matched to a provider and decides which machine runs it. Marked **(proposed)**: those, `--dag`, `--json`, and optional `repo[#N]` on `pause`/`resume`. Rename freely.
 
 ---
 
@@ -156,8 +156,8 @@ Examples
 ```
 lupin place <task> [--exclude-provider PROVIDER ...] [--explain] [--json]
 
-Pick a model and a machine for a task. It classifies the task and routes a
-model, then ranks machines that can run it. It ranks by machine state, quest
+Pick a provider and a machine for a task. It classifies the task and suggests a
+provider, then ranks machines that can run it. It ranks by machine state, quest
 focus, free slots, and heartbeat age. Provider quota is shared, so it does not
 rank machines by quota.
 <task> is an issue number (#418) or a short description.
@@ -311,9 +311,9 @@ Empty everywhere: `No ready tasks in any repo. Nothing to run.`
 
 ### `lupin place "#418" --explain`
 
-The first lines show the selected model and every quota window:
+The first lines show the suggested provider and every quota window:
 ```
-#418 retry backoff · code edit, small → opus high (claude)
+#418 retry backoff · code edit, small → claude high
 claude quota:
   5 Hour limit: 62% left, resets in 3h 10m
   Weekly limit: 9% left, resets in 4d

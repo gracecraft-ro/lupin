@@ -56,14 +56,16 @@ lupin pause [--machine M | --all] [--json]
 lupin resume [--machine M | --all] [--json]
 ```
 
-`route` and `classify` print a plain result by default (`model effort`, or
-`category size`). A blocked route tries the other models in its tier, then
+`route` and `classify` print a plain result by default (`provider effort`, or
+`category size`). `route`, `review-route`, and `place` suggest a provider only.
+The agent that does the work picks the model for that provider. A blocked route
+tries the other choices in its tier, then
 lower tiers. It does not use a higher tier to avoid a quota wait. Repeat
 `--exclude-provider PROVIDER` on `route`, `review-route`, or `place` to skip
 those providers from the selected tier and lower tiers. The route never
 upgrades to a higher tier to find an allowed provider. An unknown provider
 prints one line to stderr and exits 2. If quota blocks every allowed model,
-`route` prints a deferral reason and wait time instead of a model. Add `--json`
+`route` prints a deferral reason and wait time instead of a provider. Add `--json`
 for a JSON object; a deferred route includes `reason` and `wait_seconds`.
 `place --explain` shows each quota window. `place --json` includes those rows
 in `quota.windows`; each has a label, the percent left, and its reset time.
@@ -337,7 +339,8 @@ Herdr and SSH key access must work on both machines. A missing target makes
 
 Debriefs stay as files on the worker that wrote them. The agent also puts each
 debrief in Redis, with a digest. A digest is a short summary that a model writes
-(`src/lupin/digest.py`). `lupin route prose size-s` picks the model. A digest
+(`src/lupin/digest.py`). The digest code picks the model from the `prose` row.
+`lupin route prose size-s` shows only the provider. A digest
 says when data is missing. It never calls missing data an empty result. A period
 with no change gets no digest, and the page says "no changes". A digest is a
 short story with up to 3 pictures, not a PR list. Periodic debriefs use fixed

@@ -7,8 +7,8 @@ reimplementing it:
 1. Classify + route (`classify.classify`, `route.route`) -- unchanged logic,
    just called from here with a synthetic issue dict when `<task>` is free
    text instead of a real GitHub issue.
-2. Map the routed model to a provider (`route.provider_for_model`, re-exported
-   here under the same name). The table lives in `route.py` because quota
+2. Map the routed model to a provider (`route.suggestion`, which uses
+   `route.provider_for_model`). The table lives in `route.py` because quota
    pacing needs it too, not because it is a `place`-only concern, and
    model-tiers.json's schema is about tiers, not accounts.
 3. Score every machine the registry (`machines.py`, issue #7) knows about
@@ -367,11 +367,11 @@ def place(
         tiers=tiers,
         excluded_providers=excluded_providers,
     )
-    model, effort = choice["model"], choice["effort"]
-    provider = provider_for_model(model)
-    wait_seconds = choice.get("wait_seconds")
-    downgraded_from = choice.get("downgraded_from")
-    reason = choice.get("reason")
+    suggested = route_mod.suggestion(choice)
+    provider, effort = suggested["provider"], suggested["effort"]
+    wait_seconds = suggested.get("wait_seconds")
+    downgraded_from = suggested.get("downgraded_from")
+    reason = suggested.get("reason")
 
     records = machines.machines(connection)
     issue_number_match = _ISSUE_NUMBER_RE.match(task.strip())
@@ -398,7 +398,6 @@ def place(
         "size": size,
         "category_label": _CATEGORY_LABELS.get(category, category),
         "size_label": _SIZE_LABELS.get(size, size),
-        "model": model,
         "effort": effort,
         "provider": provider,
         "quota": quota,
