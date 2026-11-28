@@ -283,7 +283,9 @@ def _approval(pr: dict) -> tuple[bool, str]:
     """Return `(approval_at_head, text value)` for the last formal review.
 
     A formal review is `APPROVED` or `CHANGES_REQUESTED`. Other states do not
-    count. A later change request clears an earlier approval.
+    count. The newest formal review decides. A later change request clears an
+    earlier approval. An `APPROVED` review with a blank body is not an approval,
+    so a later blank approval clears an earlier one too.
     """
     formal = [
         review
@@ -296,6 +298,8 @@ def _approval(pr: dict) -> tuple[bool, str]:
     newest = max(formal, key=lambda review: _when(review.get("submittedAt")))
     if newest.get("state") != "APPROVED":
         return False, "changes-requested"
+    if not str(newest.get("body") or "").strip():
+        return False, "empty-body"
     at_head = bool(pr.get("headRefOid")) and _review_commit(newest) == pr.get("headRefOid")
     return at_head, "head" if at_head else "stale"
 

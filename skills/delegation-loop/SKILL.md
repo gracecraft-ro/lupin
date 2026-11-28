@@ -65,8 +65,8 @@ count. Report each open ask in the hourly report.
 In each cycle, dispatch PR work before work on a new issue. The owner merges
 every PR into `main`. No loop, worker, or reviewer merges. An approved PR that
 waits for the owner does not block the loop. A sync merges `main` into the PR
-branch to fix a conflict. A sync is a push. It changes the head SHA (the newest
-commit on the PR branch), so the PR needs a new review.
+branch to fix a conflict. A sync changes the head SHA (the newest commit on the
+PR branch). A sync with resolved conflicts needs a new review.
 
 When a repo has many open Dependabot PRs, start one subagent to combine them
 into one PR. Give that PR high priority.
@@ -98,7 +98,10 @@ A PR is ready for production when all three are true:
 
 - It is open on upstream, `OWNER/REPO`, with base `main`.
 - Its latest formal review is an approval, and that review's `commit_id` is the
-  current head SHA (`headRefOid`). A review of an older SHA does not count.
+  current head SHA (`headRefOid`). An approval of an older SHA counts only when
+  every later change is trivial and unrelated to the reviewed code, such as a
+  docs push, or a merge of `main` with no conflict that changes no PR file. An
+  approval with a blank body does not count, and it clears an earlier approval.
 - The repo's full gate, as its `AGENTS.md` defines it, passes at that SHA.
 
 It does not need to contain the current `main`. Skip a PR when the latest
@@ -503,11 +506,16 @@ running. A reviewer in a fix cycle is still working.
 Use `lupin review-route --category CATEGORY --size SIZE --mode separate` to
 choose a reviewer. The reviewer must match or exceed the implementation worker's
 tier. For a fix cycle, use the fix worker's LEVEL or higher. If the required
-LEVEL exceeds the reviewer's, dispatch a reviewer at `size-l`. Review high-risk
-PRs alone; batch only small, independent PRs. Keep visual and 3D reviews to one
-or two PRs. Prefer one tier higher when quota allows, but use frontier models
-sparingly. A reviewer verdict in the last 30 minutes is a result for the worker
+LEVEL exceeds the reviewer's, dispatch a reviewer at `size-l`. Review each PR
+that needs two reviewers alone; batch only small, independent PRs. Keep visual
+and 3D reviews to one or two PRs. Prefer one tier higher when quota
+allows, but use frontier models sparingly. A reviewer verdict in the last 30 minutes is a result for the worker
 check.
+
+A change to core logic, an export, or a visible screen needs two reviewers, each
+at `size-l` or higher, on different models. Each review names its model. If the
+repo's `AGENTS.md` does not list these surfaces, the reviewer decides and names
+the surface.
 
 For a visual PR, check for uploaded screenshots from `user-attachments` before
 dispatch. `/ship` owns screenshot capture and upload. An `evidence/` path is
@@ -539,20 +547,24 @@ git push fork HEAD:<branch>
 
 Dispatch a sync worker to merge `origin/main` into the PR branch and resolve
 conflicts. Do not rebase or force-push. The worker runs the repo gate, commits
-the merge, and reports the new SHA. A sync needs a new review. For `MERGEABLE`,
+the merge, and reports the new SHA. A sync with resolved conflicts needs a new
+review. For `MERGEABLE`,
 do not sync. For `UNKNOWN`, check again next cycle.
 
-Check that the latest formal approval matches the current `headRefOid`:
+Check that the latest formal approval matches the current `headRefOid`. If it
+does not, read the later changes against the rule in "Pull requests come
+first":
 
 ```sh
 gh api --paginate --slurp repos/OWNER/REPO/pulls/<PR-number>/reviews \
-  --jq '[.[][] | select(.state == "APPROVED"
+  | jq '[.[][] | select(.state == "APPROVED"
     or .state == "CHANGES_REQUESTED")] | last
-    | if .state == "APPROVED" then .commit_id else null end'
+    | if .state == "APPROVED" and ((.body // "") | test("\\S"))
+      then .commit_id else null end'
 ```
 
-A `null` result means there is no formal approval. `COMMENTED` reviews do not
-count as formal approvals.
+A `null` result means there is no formal approval with a body. `COMMENTED`
+reviews do not count as formal approvals.
 
 Read all new issue and PR comments:
 
