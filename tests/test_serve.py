@@ -6321,6 +6321,47 @@ def test_debrief_index_labels_a_quiet_debrief_as_no_changes_not_as_missing_a_dig
     assert "Nothing changed in this period" in page_body
 
 
+def test_debrief_index_feed_shows_digest_lines_and_at_most_three_pictures(tmp_path, monkeypatch, redis_port, flush_redis):
+    monkeypatch.setattr(serve, "STATE_DIR", str(tmp_path))
+    monkeypatch.setattr(serve.socket, "gethostname", lambda: "pihome")
+    ids = [f"11111111-0000-4000-8000-00000000000{n}" for n in range(1, 5)]
+    digest_text = (
+        "## Summary\n"
+        "- First line <b>bold</b>\n"
+        "- Second line\n"
+        "- Third line\n"
+        "- Fourth line is not shown\n"
+        + "".join(f"![p{n}](https://github.com/user-attachments/assets/{ids[n - 1]})\n" for n in range(1, 5))
+    )
+    _publish_entry(redis_port, "jesus", "widgets", "20261002-090000.md", digest_text=digest_text)
+
+    handler = _get_handler("/debrief", {"redis_host": "127.0.0.1", "redis_port": redis_port})
+    handler.do_GET()
+
+    body = handler.reply.call_args.args[0].decode()
+    assert "First line &lt;b&gt;bold&lt;/b&gt;" in body and "<b>bold" not in body
+    assert "Third line" in body and "Fourth line is not shown" not in body
+    assert body.count("<img ") == 3
+    assert all(f"/image?id={i}" in body for i in ids[:3]) and f"/image?id={ids[3]}" not in body
+
+
+def test_debrief_index_feed_puts_a_quiet_window_on_one_line_with_its_link(tmp_path, monkeypatch, redis_port, flush_redis):
+    from lupin import digest as digest_mod
+
+    monkeypatch.setattr(serve, "STATE_DIR", str(tmp_path))
+    monkeypatch.setattr(serve.socket, "gethostname", lambda: "pihome")
+    client = redis_lib.Redis(host="127.0.0.1", port=redis_port, decode_responses=True)
+    entry = {"machine": "jesus", "repo": "widgets", "name": "20261002-090000-6h.md", "raw": "# Raw\n", "digest": None, "quiet": True}
+    client.set(digest_mod._key("jesus", "widgets", "20261002-090000-6h.md"), json.dumps(entry))
+
+    handler = _get_handler("/debrief", {"redis_host": "127.0.0.1", "redis_port": redis_port})
+    handler.do_GET()
+
+    body = handler.reply.call_args.args[0].decode()
+    assert body.count("<li class=quiet>") == 1 and "<h3>" not in body
+    assert "<li class=quiet><a href='/debrief?machine=jesus&amp;repo=widgets&amp;file=20261002-090000-6h.md'>widgets</a>" in body
+
+
 def test_image_route_serves_a_picture_a_worker_copied_to_redis_without_asking_github(monkeypatch, redis_port, flush_redis):
     import base64
     import io

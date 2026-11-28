@@ -4017,17 +4017,17 @@ def debrief_items(root: Path, connection: dict) -> list[dict]:
     """List local debriefs and debriefs that workers published to Redis, newest first.
 
     A debrief that is both local and published shows once, as local.
-    `has_digest` is True when a model wrote a digest for it.
+    `digest` is the digest text, or None when a model wrote none.
     """
     here = socket.gethostname()
     published = digest.read_all(**connection)
-    digested = {(e["machine"], e["repo"], e["name"]) for e in published if e.get("digest")}
+    digests = {(e["machine"], e["repo"], e["name"]): e.get("digest") for e in published}
     quiet = {(e["machine"], e["repo"], e["name"]) for e in published if e.get("quiet")}
     records = {(e["machine"], e["repo"], e["name"]) for e in published if e.get("record_only")}
     items = [
         {
             "repo": repo, "name": name, "machine": None,
-            "has_digest": (here, repo, name) in digested, "quiet": (here, repo, name) in quiet,
+            "digest": digests.get((here, repo, name)), "quiet": (here, repo, name) in quiet,
             "record_only": (here, repo, name) in records,
         }
         for repo, name in debrief.list_debriefs(root)
@@ -4039,11 +4039,39 @@ def debrief_items(root: Path, connection: dict) -> list[dict]:
         items.append(
             {
                 "repo": entry["repo"], "name": entry["name"], "machine": entry["machine"],
-                "has_digest": bool(entry.get("digest")), "quiet": bool(entry.get("quiet")),
+                "digest": entry.get("digest"), "quiet": bool(entry.get("quiet")),
                 "record_only": bool(entry.get("record_only")),
             }
         )
     return sorted(items, key=lambda i: (debrief._newest_first((i["repo"], i["name"])), i["machine"] or ""), reverse=True)
+
+
+FEED_LINES = 3  # Digest lines in one feed entry.
+FEED_PICTURES = 3  # Pictures in one feed entry.
+FEED_CSS = (
+    ".feed{list-style:none;margin:0;padding:0}"
+    ".feed li{padding:.8rem 0;border-top:1px solid var(--line2)}"
+    ".feed li:first-child{border-top:0}"
+    ".feed h3{font:600 1rem var(--sans);margin:0 0 .2rem;overflow-wrap:anywhere}"
+    ".feed p{margin:.3rem 0;overflow-wrap:anywhere}"
+    ".feed ul{padding-left:1.2rem;margin:.3rem 0}"
+    ".feed .pics{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:.5rem}"
+    ".feed img{width:200px;max-width:100%;height:auto;border-radius:10px;border:1px solid var(--line)}"
+)
+
+
+def _feed_text(digest_text: str, repo: str) -> str:
+    """The first lines of a digest, as text. Headings and pictures are left out."""
+    lines = [debrief.IMAGE_LINK_RE.sub("", line).strip() for line in digest_text.splitlines()]
+    kept = [line for line in lines if line and not line.startswith("#")][:FEED_LINES]
+    return debrief.render_html("\n".join(kept), repo)
+
+
+def _feed_pictures(digest_text: str, repo: str) -> str:
+    """Up to FEED_PICTURES pictures of a digest. Each link goes through the debrief page's image rules."""
+    links = list(debrief.IMAGE_LINK_RE.finditer(digest_text))[:FEED_PICTURES]
+    shown = "".join(debrief._inline(link.group(0), repo) for link in links)
+    return f"<div class=pics>{shown}</div>" if shown else ""
 
 
 def render_debrief_index(items: list[dict]) -> bytes:
@@ -4053,14 +4081,22 @@ def render_debrief_index(items: list[dict]) -> bytes:
             query = f"machine={quote(item['machine'], safe='')}&amp;{query}"
         return f"/debrief?{query}"
 
-    rows = "".join(
-        f"<li><a href='{link(item)}'>{esc(item['repo'])}</a> "
-        f"<span class=dim>{esc(_debrief_stamp(item['name']))}"
-        f"{' &middot; ' + esc(item['machine']) if item['machine'] else ''}"
-        f"{' &middot; no changes' if item['quiet'] else '' if item['has_digest'] or item['record_only'] else ' &middot; no digest'}</span></li>"
-        for item in items
-    )
-    listing = f"<ul>{rows}</ul>" if rows else (
+    def entry(item: dict) -> str:
+        heading = (
+            f"<a href='{link(item)}'>{esc(item['repo'])}</a> "
+            f"<span class=dim>{esc(_debrief_stamp(item['name']))}</span>"
+        )
+        machine = esc(item["machine"] or socket.gethostname())
+        if item["quiet"]:
+            return f"<li class=quiet>{heading} <span class=dim>&middot; {machine} &middot; no changes</span></li>"
+        flag = "" if item["digest"] or item["record_only"] else " &middot; no digest"
+        body = ""
+        if item["digest"]:
+            body = _feed_text(item["digest"], item["repo"]) + _feed_pictures(item["digest"], item["repo"])
+        return f"<li><h3>{heading}</h3><p class=dim>{machine}{flag}</p>{body}</li>"
+
+    rows = "".join(entry(item) for item in items)
+    listing = f"<ul class=feed>{rows}</ul>" if rows else (
         "<div class=dim><p>No debriefs yet.</p>"
         "<p>Debriefs are written to the local <code>debriefs/</code> folder. "
         "The fleet shares their digests here. Run <code>lupin agent</code> "
@@ -4069,7 +4105,7 @@ def render_debrief_index(items: list[dict]) -> bytes:
     return page(
         "Debriefs",
         f"<header><h1>Debriefs</h1></header><div class=card>{listing}</div>",
-        debrief.CSS,
+        debrief.CSS + FEED_CSS,
         active="debriefs",
     )
 
