@@ -7,7 +7,8 @@
 # Read the newest APPROVED or CHANGES_REQUESTED review, or the review that
 # --review-id names, and print ok or FAIL for each required part of the format.
 # The parts are the first Round line, Summary:, Model:, Verdict:, one command
-# or probe, a caller grep, and Not checked:.
+# or probe, a caller grep, Not checked:, and a body that is not blank on an
+# APPROVED review.
 #
 # Exit 0 when every part passes. Exit 1 when a part fails. Exit 2 on a usage
 # error or a read error.
@@ -64,13 +65,18 @@ if [ -z "${GH_TOKEN:-}" ] && [ -n "${GH_TOKEN_FILE:-}" ]; then
   export GH_TOKEN
 fi
 
+# The jq filter prints the state on line 1 and the body after it.
 if [ -n "$review_id" ]; then
-  body=$(gh api "repos/$repo/pulls/$pr/reviews/$review_id" --jq .body) || exit 2
+  fields=$(gh api "repos/$repo/pulls/$pr/reviews/$review_id" \
+    --jq '.state, (.body // "")') || exit 2
 else
-  body=$(gh pr view "$pr" --repo "$repo" --json reviews \
-    --jq '[.reviews[]|select(.state=="APPROVED" or .state=="CHANGES_REQUESTED")]|last|.body') || exit 2
+  fields=$(gh pr view "$pr" --repo "$repo" --json reviews \
+    --jq '[.reviews[]|select(.state=="APPROVED" or .state=="CHANGES_REQUESTED")]
+      |last|.state, (.body // "")') || exit 2
 fi
-if [ -z "$body" ]; then
+state=$(printf '%s\n' "$fields" | head -1)
+body=$(printf '%s\n' "$fields" | tail -n +2)
+if [ -z "$state" ] || [ "$state" = "null" ]; then
   echo "review-lint.sh: no formal review on #$pr" >&2
   exit 2
 fi
@@ -94,5 +100,8 @@ chk "Verdict line" 'Verdict:'
 chk "a command or a probe" '(grep|npx|npm|pytest|playwright|command|probe|tried|input|empty|zero)'
 chk "callers checked" '(grep|callers)'
 chk "Not checked line" 'Not checked:'
+if [ "$state" = "APPROVED" ]; then
+  chk "approval body is not blank" '[^[:space:]]'
+fi
 printf '%s' "$body" | head -1 | cut -c1-90
 exit "$bad"

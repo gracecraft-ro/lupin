@@ -99,7 +99,7 @@ A PR is ready for production when all three are true:
 - It is open on upstream, `OWNER/REPO`, with base `main`.
 - Its latest formal review is an approval, and that review's `commit_id` is the
   current head SHA (`headRefOid`). A review of an older SHA does not count. An
-  approval with an empty body is not a review of the head. It does not count.
+  approval with a blank body does not count, and it clears an earlier approval.
 - The repo's full gate, as its `AGENTS.md` defines it, passes at that SHA.
 
 It does not need to contain the current `main`. Skip a PR when the latest
@@ -127,7 +127,11 @@ title,body,labels > FILE` for the linked issue, or `gh pr view` with the same
 3. Stall rule ("raise one tier"). When the same finding or failing check is in
    3 verdicts in a row, the fix is wrong. Raise the fix worker LEVEL and the
    reviewer LEVEL one tier: `size-m` to `size-l`, then `size-l` to `size-xl`.
-   At `size-xl`, the PR is blocked on an owner decision. That is the final stop.
+   Run `lupin route CATEGORY RAISED-LEVEL --no-bmo --json`. If its `model` is
+   stronger than the model at the current LEVEL, use the raised LEVEL. If it is
+   not stronger, or there is no higher LEVEL (the PR is at `size-xl`), the PR is
+   blocked on an owner decision. That is the final stop, so the loop cannot run
+   forever.
    Two `Round` reviews with the same round number at the same head SHA count as
    one verdict. Count only verdicts after the first `Round` line that shows the
    current LEVEL, or all verdicts if the PR started at that LEVEL. Do not start
@@ -505,16 +509,16 @@ running. A reviewer in a fix cycle is still working.
 Use `lupin review-route --category CATEGORY --size SIZE --mode separate` to
 choose a reviewer. The reviewer must match or exceed the implementation worker's
 tier. For a fix cycle, use the fix worker's LEVEL or higher. If the required
-LEVEL exceeds the reviewer's, dispatch a reviewer at `size-l`. Review high-risk
-PRs alone; batch only small, independent PRs. Keep visual and 3D reviews to one
-or two PRs. Prefer one tier higher when quota allows, but use frontier models
-sparingly. A reviewer verdict in the last 30 minutes is a result for the worker
+LEVEL exceeds the reviewer's, dispatch a reviewer at `size-l`. Review each PR
+that needs two reviewers alone; batch only small, independent PRs. Keep visual
+and 3D reviews to one or two PRs. Prefer one tier higher when quota
+allows, but use frontier models sparingly. A reviewer verdict in the last 30 minutes is a result for the worker
 check.
 
-A change to core logic, an export, or a visible screen needs a reviewer at
-`size-l` or higher, and a second reviewer on a different model. The repo's
-`AGENTS.md` names its high-risk surface. If it does not, treat each change to
-shipped code as high-risk.
+A change to core logic, an export, or a visible screen needs two reviewers, each
+at `size-l` or higher, on different models. Each review names its model. If the
+repo's `AGENTS.md` does not list these surfaces, the reviewer decides and names
+the surface.
 
 For a visual PR, check for uploaded screenshots from `user-attachments` before
 dispatch. `/ship` owns screenshot capture and upload. An `evidence/` path is
@@ -555,7 +559,8 @@ Check that the latest formal approval matches the current `headRefOid`:
 gh api --paginate --slurp repos/OWNER/REPO/pulls/<PR-number>/reviews \
   | jq '[.[][] | select(.state == "APPROVED"
     or .state == "CHANGES_REQUESTED")] | last
-    | if .state == "APPROVED" and (.body | length) > 0 then .commit_id else null end'
+    | if .state == "APPROVED" and ((.body // "") | test("\\S"))
+      then .commit_id else null end'
 ```
 
 A `null` result means there is no formal approval with a body. `COMMENTED`

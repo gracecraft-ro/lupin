@@ -82,9 +82,10 @@ goes to upstream `main`. In this repo:
    See "Run the fix cycle" in the `code-review` skill.
 4. The reviewer posts each verdict on the PR.
 5. The owner merges. A PR is ready for production when its latest formal review
-   is an approval at the current head SHA, and the repo's full gate passes at
-   that SHA. A loop never merges on `origin`. A worker or reviewer never merges
-   a PR. Do not force-push.
+   is an approval at the current head SHA with a body that is not blank, and the
+   repo's full gate passes at that SHA. A blank `APPROVE` does not count, and it
+   clears an earlier approval. A loop never merges on `origin`. A worker or
+   reviewer never merges a PR. Do not force-push.
 6. A conflict with `main` needs a sync. GitHub reports it as `CONFLICTING` in
    `mergeable`. Merge `origin/main` into the PR branch and resolve the conflicts
    in that merge. Do not rebase. A sync is a push, so it needs a new review.

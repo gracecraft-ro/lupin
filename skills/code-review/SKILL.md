@@ -97,9 +97,11 @@ Use short sentences and everyday words. Explain each technical term once.
 1. First line: `Round N. LEVEL: <LEVEL>. Target: OWNER/REPO PR #<number> at <full head SHA>.` Diff: `+#<lines added> lines, -#<lines removed>`. `Verdict: <Approved or Not Approved>`
 2. Second line: `Summary:` and two or three sentences explaining the PR, its potential impact, and any observations. Write enough for a reader who has no context to get the need-to-know facts on the proposed changes.
 3. Third line: `Model: <model id>`. Read the id from the session, not from
-   memory. A change to core logic, an export, or a visible screen needs two
-   reviewers on different models. See "Delegate PR review" in `delegation-loop`.
-   Each review names its own model.
+   memory. Each review names its own model. A change to core logic, an export,
+   or a visible screen needs two reviewers on different models, each at
+   `size-l` or higher. If the repo's `AGENTS.md` does not list these surfaces,
+   the reviewer decides and names the surface. See "Delegate PR review" in
+   `delegation-loop`.
 4. Findings, numbered across all groups so the author can say "fix 2 and 5".
    Skip an empty group.
    - **Must fix:** each `🔴 bug`, and each `🟡 risk` that breaks at the expected
@@ -134,12 +136,14 @@ An `APPROVE` review body must contain:
   command or `file:line` that checked it.
 - The gate at the head SHA: the command, and its pass and fail counts.
 
-An approval with an empty body is not a review of the head. Do not post one.
-After you post an approval, read it back and report its length:
+A blank body is not an approval. The newest formal review decides, so a blank
+`APPROVE` also clears an earlier approval at the head. Do not post one.
+After you post an approval, read it back and report its length. The reads are
+paginated, and `last` is the newest review:
 
 ```sh
-gh api repos/OWNER/REPO/pulls/<number>/reviews \
-  --jq '.[-1] | [.state, .commit_id[0:8], (.body | length)]'
+gh api --paginate --slurp repos/OWNER/REPO/pulls/<number>/reviews \
+  | jq 'flatten | last | [.state, .commit_id[0:8], ((.body // "") | length)]'
 ```
 
 A length of 0 means the review failed. Post a new review with the body.
@@ -154,9 +158,9 @@ A length of 0 means the review failed. Post a new review with the body.
   new defects.
 - A test-only or docs-only delta keeps the earlier approval. Do not start a
   second reviewer.
-- A delta that touches shipped code needs both reviewers again at the new head.
-  A source change that only answers a reviewer keeps one reviewer, and only
-  when no other reviewer asked for changes.
+- A delta that changes core logic, an export, or a visible screen needs both
+  reviewers again at the new head. A source change that only answers a reviewer
+  keeps one reviewer, and only when no other reviewer asked for changes.
 
 ## Lint the review
 

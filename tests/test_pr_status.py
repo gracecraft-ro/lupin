@@ -29,12 +29,13 @@ def _pr(**overrides):
     return pr
 
 
-def _review(login, state, when, commit="head-sha"):
+def _review(login, state, when, commit="head-sha", body="Checked: tests pass."):
     return {
         "author": {"login": login},
         "state": state,
         "submittedAt": when,
         "commit_id": commit,
+        "body": body,
     }
 
 
@@ -351,6 +352,35 @@ class ApprovalTests(unittest.TestCase):
         )
         self.assertTrue(row["approval_at_head"])
 
+    def test_approval_with_blank_body_is_not_approval_at_head(self):
+        for body in ("", "  \n\t", None):
+            with self.subTest(body=body):
+                row = pr_status.analyze(
+                    _pr(
+                        reviews=[
+                            _review(
+                                "alice", "APPROVED", "2026-01-01T00:00:00Z", body=body
+                            )
+                        ]
+                    ),
+                    "o/r",
+                )
+                self.assertFalse(row["approval_at_head"])
+                self.assertEqual(row["approval"], "empty-body")
+
+    def test_blank_body_approval_clears_earlier_approval_at_head(self):
+        row = pr_status.analyze(
+            _pr(
+                reviews=[
+                    _review("alice", "APPROVED", "2026-01-01T00:00:00Z"),
+                    _review("bob", "APPROVED", "2026-01-02T00:00:00Z", body=""),
+                ]
+            ),
+            "o/r",
+        )
+        self.assertFalse(row["approval_at_head"])
+        self.assertEqual(row["approval"], "empty-body")
+
     def test_nested_commit_object_is_read(self):
         row = pr_status.analyze(
             _pr(
@@ -360,6 +390,7 @@ class ApprovalTests(unittest.TestCase):
                         "state": "APPROVED",
                         "submittedAt": "2026-01-01T00:00:00Z",
                         "commit": {"oid": "head-sha"},
+                        "body": "Checked: tests pass.",
                     }
                 ]
             ),

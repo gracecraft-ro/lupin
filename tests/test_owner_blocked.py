@@ -98,6 +98,14 @@ def test_report_includes_labeled_issues_and_only_ready_to_merge_prs():
     assert not digest.is_quiet(report)
 
 
+def test_approval_with_blank_body_does_not_make_a_pr_ready_to_merge():
+    blank = {**_pr()["reviews"][0], "body": ""}
+    report = _report(prs=[_pr(reviews=[blank])])
+
+    assert "PRs waiting for owner merge: 0." in report
+    assert "PR #21:" not in report
+
+
 def test_empty_complete_report_is_quiet():
     report = _report()
 

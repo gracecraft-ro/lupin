@@ -29,6 +29,10 @@ directory that the other worktrees share. Link it, and remove only the link at
 the end. Run every check in the repository's own shell, as its `AGENTS.md`
 says.
 
+Before you read the diff, write the 3 most likely ways this change is wrong.
+Try to prove each one wrong. Report all three, even a rejected one, with the
+command or `file:line` that tested it and the result.
+
 Checks, each with the command and its output in the review:
 
 1. Read `git diff <base>...HEAD` in full.
@@ -43,18 +47,36 @@ Checks, each with the command and its output in the review:
    `T=$(gh auth token); curl -sL -H "Authorization: Bearer $T" -o FILE URL`,
    then open the file and describe what you see. Run `cmp` on each before and
    after pair.
-7. Name what the change does to features it does not mention. For each answer,
-   give the search or the probe that shows it.
-8. A failing test: compare it with the base commit and with `origin/main`
+7. Intent: does the change solve the issue's real problem? Name what the user
+   does next, and check that the change lets them do it.
+8. Impact: name what else the change touches. Read the impact surface in the
+   repository's `AGENTS.md`. For each line, give the search or the probe that
+   shows it is affected, or not affected.
+9. A failing test: compare it with the base commit and with `origin/main`
    before you call it a regression.
 
 Label every finding BLOCKING (with the input, the output it gives, and the
 output it must give) or FOLLOW-UP. A PR gets at most three review rounds. From
 round three, report only BLOCKING findings. Name the rest as FOLLOW-UP.
 
-Post with
+Approval body. An `APPROVE` body must contain:
+
+- The 3 hypotheses, each with its command or `file:line` and its result.
+- The files you read, by path.
+- Each author claim from the PR or the issue, with the command or `file:line`
+  that checked it.
+- The gate at the head SHA: the command, and its pass and fail counts.
+
+A blank body is not an approval. Do not post one. Post with
 `gh api repos/<OWNER/REPO>/pulls/<PR>/reviews -f event=<APPROVE|REQUEST_CHANGES>
--f commit_id=<FULL SHA> -F body=@FILE`. Then run
+-f commit_id=<FULL SHA> -F body=@FILE`. Then read it back and report its length:
+
+```sh
+gh api --paginate --slurp repos/<OWNER/REPO>/pulls/<PR>/reviews \
+  | jq 'flatten | last | [.state, .commit_id[0:8], ((.body // "") | length)]'
+```
+
+A length of 0 means the review failed. Post it again with the body. Then run
 `<checkout>/skills/code-review/scripts/review-lint.sh --repo <OWNER/REPO> <PR>`
 and fix the review if a line says FAIL.
 

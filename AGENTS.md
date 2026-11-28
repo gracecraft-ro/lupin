@@ -621,11 +621,13 @@ HEAD`. It must print nothing.
 
 2. A reviewer who is not the author runs `/code-review`. A PR is ready for
    production when its latest formal review approves the current head SHA
-   (`commit_id`). The repo's full gate, as its `AGENTS.md` defines it, must also
-   pass at that SHA. A push after an approval needs a new review. Merge
-   `origin/main` into the branch only when GitHub reports `CONFLICTING`. Resolve
-   the conflicts in that merge. Do not rebase. The merge is a push, so it needs
-   a new review. A worker or reviewer never merges a PR.
+   (`commit_id`), with a body that is not blank. A blank `APPROVE` does not
+   count, and it clears an earlier approval. The repo's full gate, as its
+   `AGENTS.md` defines it, must also pass at that SHA. A push after an approval
+   needs a new review. Merge `origin/main` into the branch only when GitHub
+   reports `CONFLICTING`. Resolve the conflicts in that merge. Do not rebase.
+   The merge is a push, so it needs a new review. A worker or reviewer never
+   merges a PR.
 3. At the end of a session, run `/handoff`. It runs `lupin ledger append`.
 
 ### Preview server
@@ -715,8 +717,9 @@ develop`. The start command replaces inherited `LUPIN_REDIS_*` values with
    Send the findings to a fix worker. Then get a new review at the new head.
    Repeat until the PR is ready for production (see "Pull requests, review, and
    handoff"). If the same finding comes back in 3 verdicts in a row, raise the
-   fix worker and the reviewer one tier. At `size-xl`, the PR is blocked. Post
-   a `Loop:` comment and take the next item. See the stall rule in
+   fix worker and the reviewer one tier. If `lupin route` cannot give a
+   stronger model at the raised level, the PR is blocked on an owner decision.
+   Post a `Loop:` comment and take the next item. See the stall rule in
    `delegation-loop`.
 8. **Work the queue until nothing is left.** Nothing is left when all of these
    are true. No open issue that you may take is unclaimed. Every PR you own is
