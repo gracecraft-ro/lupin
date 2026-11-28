@@ -4060,8 +4060,10 @@ FEED_CSS = (
     ".feed h3{font:600 1rem var(--sans);margin:0 0 .2rem;overflow-wrap:anywhere}"
     ".feed p{margin:.3rem 0;overflow-wrap:anywhere}"
     ".feed ul{padding-left:1.2rem;margin:.3rem 0}"
-    ".feed .pics{display:grid;gap:.5rem;margin-top:.5rem}"
+    ".feed .pics{display:grid;gap:.5rem;margin-top:.5rem;grid-template-columns:1fr}"
+    "@media (min-width:720px){.feed .pics{grid-template-columns:repeat(auto-fit,minmax(0,1fr))}}"
     ".feed img{display:block;width:100%;height:auto;border-radius:10px;border:1px solid var(--line)}"
+    "nav.row+nav.row{margin-top:.6rem}"
 )
 
 
@@ -4123,7 +4125,7 @@ def render_debrief_index(items: list[dict], *, repo: str = "", window: str = "")
         machine = esc(item["machine"] or socket.gethostname())
         if item["quiet"]:
             return f"<li class=quiet>{heading} <span class=dim>&middot; {machine} &middot; no changes</span></li>"
-        flag = "" if item["digest"] or item["record_only"] else " &middot; no digest"
+        flag = "" if item["digest"] else " &middot; record only" if item["record_only"] else " &middot; no digest"
         body = ""
         if item["digest"]:
             body = _feed_text(item["digest"], item["repo"]) + _feed_pictures(item["digest"], item["repo"])

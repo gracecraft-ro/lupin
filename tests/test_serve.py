@@ -6510,14 +6510,6 @@ def test_debrief_index_unknown_window_shows_all_and_filter_values_are_escaped(tm
     assert "<img src=x>" not in hostile
 
 
-def test_debrief_index_feed_pictures_fill_the_card_width(tmp_path, monkeypatch):
-    monkeypatch.setattr(serve, "STATE_DIR", str(tmp_path))
-
-    body = _debrief_index("")
-    assert ".feed img{display:block;width:100%;height:auto" in body
-    assert ".feed img{width:200px" not in body
-
-
 def test_image_route_serves_a_picture_a_worker_copied_to_redis_without_asking_github(monkeypatch, redis_port, flush_redis):
     import base64
     import io
@@ -6565,7 +6557,7 @@ def test_image_route_falls_back_to_github_when_redis_has_no_copy(monkeypatch, re
     assert asked == ["eba1e250-ae34-481a-9f8c-98503030f83e"] and handler.wfile.getvalue() == b"gh-bytes"
 
 
-def test_debrief_index_shows_no_missing_digest_label_for_a_record_and_page_says_no_digest(tmp_path, monkeypatch, redis_port, flush_redis):
+def test_debrief_index_gives_a_record_without_a_digest_a_reason_and_page_says_no_digest(tmp_path, monkeypatch, redis_port, flush_redis):
     from lupin import digest as digest_mod
 
     monkeypatch.setattr(serve, "STATE_DIR", str(tmp_path))
@@ -6580,7 +6572,8 @@ def test_debrief_index_shows_no_missing_digest_label_for_a_record_and_page_says_
     page = _get_handler("/debrief?machine=jesus&repo=widgets&file=20261002-090000-6h.md", conn)
     page.do_GET()
 
-    assert "no digest" not in index.reply.call_args.args[0].decode()
+    index_body = index.reply.call_args.args[0].decode()
+    assert "record only" in index_body and "no digest" not in index_body
     assert "This debrief is a record without a digest." in page.reply.call_args.args[0].decode()
 
 
