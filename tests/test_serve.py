@@ -2980,7 +2980,56 @@ def test_do_post_oversize_doc_save_returns_413_and_keeps_the_file(tmp_path, monk
         )
 
     assert response.startswith(b"HTTP/1.0 413") or response.startswith(b"HTTP/1.1 413")
+    assert b"nothing was saved or sent" in response
     assert doc_path.read_text() == "# doc\n"
+
+
+def test_do_post_doc_save_counts_each_crlf_line_break_as_one_character(tmp_path, monkeypatch):
+    """A browser sends each line break as CRLF. A 200,000 character doc with
+    a line break every 100 characters is saved in full.
+    """
+    monkeypatch.setattr(serve, "CODE_DIR", str(tmp_path))
+    _make_repo(tmp_path, "widgets")
+    text = ("a" * 99 + "\n") * 2000
+    assert len(text) == 200_000
+    body = urlencode({"repo": "widgets", "text": text.replace("\n", "\r\n")}).encode("ascii")
+    with _live_dashboard({}) as port:
+        response = _raw_post(
+            port,
+            "/repos/doc/save",
+            {"Content-Length": str(len(body))},
+            body,
+        )
+
+    assert response.startswith(b"HTTP/1.0 303") or response.startswith(b"HTTP/1.1 303")
+    saved = tmp_path / "widgets" / "docs" / "delegation-loop.md"
+    assert saved.read_text(encoding="utf-8") == text
+
+
+def test_do_post_loop_send_passes_a_2000_character_unicode_message_whole(monkeypatch):
+    """A 2,000 character loop message is sent whole. Its form body is over 8 KiB."""
+    sent = {}
+
+    def fake_dispatch(**kwargs):
+        sent.update(kwargs["queue_params"])
+        return {"mode": "local", "returncode": 0, "output": ""}
+
+    monkeypatch.setattr(serve.loops, "dispatch_loop_action", fake_dispatch)
+    monkeypatch.setattr(serve.machines, "hostname", lambda: "widgets-host")
+    text = "é" * 2000
+    body = urlencode(
+        {"repo": "widgets", "machine": "widgets-host", "text": text}
+    ).encode("ascii")
+    with _live_dashboard({}) as port:
+        response = _raw_post(
+            port,
+            "/loops/send",
+            {"Content-Length": str(len(body))},
+            body,
+        )
+
+    assert response.startswith(b"HTTP/1.0 303") or response.startswith(b"HTTP/1.1 303")
+    assert sent == {"repo": "widgets", "text": text}
 
 
 def test_do_post_oversize_body_on_a_small_route_returns_413(redis_port, flush_redis):
