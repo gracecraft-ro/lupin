@@ -124,19 +124,14 @@ title,body,labels > FILE` for the linked issue, or `gh pr view` with the same
    Run `lupin route CATEGORY LEVEL --no-bmo --json`. Use the `model` and
    `effort` that it gives. If the command fails, or the output has
    `wait_seconds`, the fix worker cannot start now. Stop and report it.
-3. Stall rule ("raise one tier"). When the same finding or failing check is in
-   3 verdicts in a row, the fix is wrong. Raise the fix worker LEVEL and the
-   reviewer LEVEL one tier: `size-m` to `size-l`, then `size-l` to `size-xl`.
-   Run `lupin route CATEGORY RAISED-LEVEL --no-bmo --json`. If its `model` is
-   stronger than the model at the current LEVEL, use the raised LEVEL. If it is
-   not stronger, or there is no higher LEVEL (the PR is at `size-xl`), the PR is
-   blocked on an owner decision. That is the final stop, so the loop cannot run
-   forever.
-   Two `Round` reviews with the same round number at the same head SHA count as
-   one verdict. Count only verdicts after the first `Round` line that shows the
-   current LEVEL, or all verdicts if the PR started at that LEVEL. Do not start
-   a fix worker on a blocked PR. Post the reason and the head SHA as a `Loop:`
-   PR comment.
+3. Stall rule ("raise the fix worker one model tier"). At LEVEL `size-m`: when
+   the same finding or failing check is in 3 verdicts in a row, change LEVEL to
+   `size-l`. At LEVEL `size-l`: when the same finding or failing check is in 3
+   verdicts in a row, the PR is blocked on an owner decision. Two `Round`
+   reviews with the same round number at the same head SHA count as one verdict.
+   Count only verdicts after the first `Round` line that says `size-l`, or all
+   verdicts if the PR started at `size-l`. Do not start a fix worker on a
+   blocked PR. Post the reason and the head SHA as a `Loop:` PR comment.
 4. If there is no push 30 minutes after the fix worker starts, ask it for the
    result (Herdr: `herdr agent prompt NAME "report the result" --wait --timeout
 120000`, with the agent name or its pane ID). If it has none, stop it (Herdr:
