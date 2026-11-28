@@ -77,20 +77,25 @@ goes to upstream `main`. In this repo:
    branch name and commit range. Do not review the branch.
 2. The orchestrator must dispatch subagents that use the `/code-review` skill to review PRs, even a docs-only
    one. The reviewer is not the worker and has an equal or higher model tier.
-3. If the review finds a problem and the loop owns the PR, the reviewer starts
+   Dispatch agents to review draft PRs that have not had progress in 45 minutes.
+4. If the review finds a problem and the loop owns the PR, the reviewer starts
    the fix worker and runs the fix cycle until the PR is ready for production.
    See "Run the fix cycle" in the `code-review` skill.
-4. The reviewer posts each verdict on the PR.
-5. The owner merges. A PR is ready for production when its latest formal review
+5. The reviewer posts each verdict on the PR.
+6. The owner merges. A PR is ready for production when its latest formal review
    is an approval at the current head SHA with a body that is not blank, and the
-   repo's full gate passes at that SHA. A blank `APPROVE` does not count, and it
+   repo's full gate passes at that SHA - exceptions can be made, however, when
+   the head SHA is functionally the same and there is no need to re-review.
+   A blank `APPROVE` does not count, and it
    clears an earlier approval. A loop never merges on `origin`. A worker or
    reviewer never merges a PR. Do not force-push.
-6. A conflict with `main` needs a sync. GitHub reports it as `CONFLICTING` in
+8. A conflict with `main` needs a sync. GitHub reports it as `CONFLICTING` in
    `mergeable`. Merge `origin/main` into the PR branch and resolve the conflicts
    in that merge. Do not rebase. A sync is a push, so it needs a new review.
-7. PRs come first. In each cycle, dispatch PR work before new issues. A PR in a
+9. PRs come first. In each cycle, dispatch PR work before new issues. A PR in a
    fix cycle does not delay new work.
+   Check periodically for merged PRs and make sure to PULL so subsequent workers
+   are not working with outdated main. 
 
 ## Dependabot backlogs
 
