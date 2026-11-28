@@ -15,7 +15,7 @@ Three plans, matching the three cases in #185:
 - "claude_lock": a claude model, but a separate process is unavoidable. Take
   claude-dispatch.lock and recheck capacity before launching.
 - "omp_lock": the routed model runs through omp's shared LM Studio server
-  (a "bmo:" or "local:" model -- see the omp case's own comment in
+  (a "bmo:", "local:", or "omlx/" model -- see the omp case's own comment in
   configuration.nix for why both share one lock). Take the blocking
   omp.lock, same as the omp dispatch path.
 
@@ -52,7 +52,7 @@ def dispatch_plan(model: str, *, mode: str = "same-unit") -> str:
     can run the review in-process; "separate" means it cannot, so the result
     picks the lock path instead.
     """
-    if model.startswith("bmo:") or model.startswith("local:"):
+    if model.startswith(("bmo:", "local:", "omlx/")):
         return "omp_lock"
     if mode == "separate":
         return "claude_lock"

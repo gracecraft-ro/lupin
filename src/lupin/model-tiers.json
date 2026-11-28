@@ -8,6 +8,10 @@
         {
           "model": "bmo:swift-1.5-iq3_xxs",
           "effort": "low"
+        },
+        {
+          "model": "omlx/Qwen3.8-27B-4bit",
+          "effort": "low"
         }
       ],
       "tier1": [
@@ -43,7 +47,7 @@
         }
       ]
     },
-    "note": "AA's Coding Agent Index number for \"qwen3.8-flash-next\" (73.1) was cited to justify bmo's tier0 placement here. CORRECTION (2026-10-03): the AA score above is for \"qwen3.8-flash-next\" by name, but bmo's live /v1/models endpoint actually serves \"swift-1.5-iq3_xxs\" -- a heavily-quantized (iq3_xxs) fine-tune of Qwen, a different artifact AA never scored. The AA number does not verify the real served model's quality. Treat bmo's tier0 placement here as unverified until something benchmarks swift-1.5-iq3_xxs directly on a real task, not qwen3.8-flash-next's published score. tier1 uses opencode-go/glm-5.3 and Sonnet. tier2 uses Opus and opencode-go/qwen3.8-max. The OpenAI picks are fallbacks: tier1 has openai-codex/gpt-6-sol and tier2 has openai-codex/gpt-6.1-sol. AA has no Coding Agent Index score for these OpenAI models, so they sit in the same tiers as the other paid models (Sonnet in tier1, Opus in tier2). They come after the Claude and opencode-go picks, so they run only when those accounts are blocked. No OpenAI model sits in tier0: the OpenAI quota window is shared with other work."
+    "note": "AA's Coding Agent Index number for \"qwen3.8-flash-next\" (73.1) was cited to justify bmo's tier0 placement here. CORRECTION (2026-10-03): the AA score above is for \"qwen3.8-flash-next\" by name, but bmo's live /v1/models endpoint actually serves \"swift-1.5-iq3_xxs\" -- a heavily-quantized (iq3_xxs) fine-tune of Qwen, a different artifact AA never scored. The AA number does not verify the real served model's quality. Treat bmo's tier0 placement here as unverified until something benchmarks swift-1.5-iq3_xxs directly on a real task, not qwen3.8-flash-next's published score. tier1 uses opencode-go/glm-5.3 and Sonnet. tier2 uses Opus and opencode-go/qwen3.8-max. The OpenAI picks are fallbacks: tier1 has openai-codex/gpt-6-sol and tier2 has openai-codex/gpt-6.1-sol. AA has no Coding Agent Index score for these OpenAI models, so they sit in the same tiers as the other paid models (Sonnet in tier1, Opus in tier2). They come after the Claude and opencode-go picks, so they run only when those accounts are blocked. No OpenAI model sits in tier0: the OpenAI quota window is shared with other work. omlx/Qwen3.8-27B-4bit is the Mac. It follows bmo in tier0 and runs only when the Mac is on. It is slow, so it takes small tasks only. No benchmark verifies it here."
   },
   "general": {
     "source": "Artificial Analysis Intelligence Index",
@@ -52,6 +56,10 @@
       "tier0": [
         {
           "model": "bmo:swift-1.5-iq3_xxs",
+          "effort": "low"
+        },
+        {
+          "model": "omlx/Qwen3.8-27B-4bit",
           "effort": "low"
         }
       ],
@@ -88,7 +96,7 @@
         }
       ]
     },
-    "note": "AA's Intelligence Index number for \"qwen3.8-flash-next\" (39.8) was cited to justify bmo's tier0 placement here. CORRECTION (2026-10-03): the AA score above is for \"qwen3.8-flash-next\" by name, but bmo's live /v1/models endpoint actually serves \"swift-1.5-iq3_xxs\" -- a heavily-quantized (iq3_xxs) fine-tune of Qwen, a different artifact AA never scored. The AA number does not verify the real served model's quality. Treat bmo's tier0 placement here as unverified until something benchmarks swift-1.5-iq3_xxs directly on a real task, not qwen3.8-flash-next's published score. tier1 uses opencode-go/glm-5.3 and Sonnet. tier2 uses Opus and opencode-go/qwen3.8-max. The OpenAI picks are fallbacks: tier1 has openai-codex/gpt-6-sol and tier2 has openai-codex/gpt-6.1-sol. AA has no Intelligence Index score for these OpenAI models, so they sit in the same tiers as the other paid models (Sonnet in tier1, Opus in tier2). They come after the Claude and opencode-go picks, so they run only when those accounts are blocked. No OpenAI model sits in tier0: the OpenAI quota window is shared with other work."
+    "note": "AA's Intelligence Index number for \"qwen3.8-flash-next\" (39.8) was cited to justify bmo's tier0 placement here. CORRECTION (2026-10-03): the AA score above is for \"qwen3.8-flash-next\" by name, but bmo's live /v1/models endpoint actually serves \"swift-1.5-iq3_xxs\" -- a heavily-quantized (iq3_xxs) fine-tune of Qwen, a different artifact AA never scored. The AA number does not verify the real served model's quality. Treat bmo's tier0 placement here as unverified until something benchmarks swift-1.5-iq3_xxs directly on a real task, not qwen3.8-flash-next's published score. tier1 uses opencode-go/glm-5.3 and Sonnet. tier2 uses Opus and opencode-go/qwen3.8-max. The OpenAI picks are fallbacks: tier1 has openai-codex/gpt-6-sol and tier2 has openai-codex/gpt-6.1-sol. AA has no Intelligence Index score for these OpenAI models, so they sit in the same tiers as the other paid models (Sonnet in tier1, Opus in tier2). They come after the Claude and opencode-go picks, so they run only when those accounts are blocked. No OpenAI model sits in tier0: the OpenAI quota window is shared with other work. omlx/Qwen3.8-27B-4bit is the Mac. It follows bmo in tier0 and runs only when the Mac is on. It is slow, so it takes small tasks only. No benchmark verifies it here."
   },
   "frontend-ui": {
     "source": "manual (mirrors ship/SKILL.md step 8 screenshot rule and delegation-loop/SKILL.md's visible-change effort floor)",
@@ -158,6 +166,10 @@
           "effort": "low"
         },
         {
+          "model": "omlx/Qwen3.8-27B-4bit",
+          "effort": "low"
+        },
+        {
           "model": "opencode-go/deepseek-v4.1-flash",
           "effort": "high"
         }
@@ -183,7 +195,7 @@
         }
       ]
     },
-    "note": "The owner set this order for digests: bmo, then DeepSeek V4.1 Flash, then Claude. No public creative-writing score covers the model that bmo serves, and bmo can sleep. So a failed bmo call falls to the next tier0 entry. Fable is not listed. A route must not pick it without the user's approval (issue #114)."
+    "note": "The owner set this order for digests: bmo, then DeepSeek V4.1 Flash, then Claude. No public creative-writing score covers the model that bmo serves, and bmo can sleep. So a failed bmo call falls to the next tier0 entry. Fable is not listed. A route must not pick it without the user's approval (issue #114). omlx/Qwen3.8-27B-4bit is the Mac. It follows bmo in tier0 and runs only when the Mac is on. It is slow, so it takes small tasks only. No benchmark verifies it here."
   },
   "cad-spatial": {
     "source": "P3D-Bench (arxiv 2606.11152)",
@@ -193,6 +205,10 @@
         {
           "model": "bmo:swift-1.5-iq3_xxs",
           "effort": "medium"
+        },
+        {
+          "model": "omlx/Qwen3.8-27B-4bit",
+          "effort": "low"
         }
       ],
       "tier1": [
@@ -220,6 +236,6 @@
         }
       ]
     },
-    "note": "P3D-Bench compares Claude Opus 4.6, DeepSeek V4 Pro, and Qwen3.6-Plus on parametric 3D generation. These are different model versions from the routed models, so their scores do not verify this tier. The remaining tier0 route is bmo; its actual served model is not identified by this benchmark. Tier0 means the lowest-cost routed option, not a model validated for CAD work. tier1 uses opencode-go/mimo-v2.5-pro and Sonnet. tier2 uses Opus. The OpenAI picks are fallbacks: tier1 has openai-codex/gpt-5.6-terra and tier2 has openai-codex/gpt-6.1-sol. P3D-Bench has no score for an OpenAI model, so the OpenAI models sit in the same tiers as the other paid models (Sonnet in tier1, Opus in tier2). They come after the Claude and opencode-go picks, so they run only when those accounts are blocked. No OpenAI model sits in tier0: the OpenAI quota window is shared with other work."
+    "note": "P3D-Bench compares Claude Opus 4.6, DeepSeek V4 Pro, and Qwen3.6-Plus on parametric 3D generation. These are different model versions from the routed models, so their scores do not verify this tier. The remaining tier0 route is bmo; its actual served model is not identified by this benchmark. Tier0 means the lowest-cost routed option, not a model validated for CAD work. tier1 uses opencode-go/mimo-v2.5-pro and Sonnet. tier2 uses Opus. The OpenAI picks are fallbacks: tier1 has openai-codex/gpt-5.6-terra and tier2 has openai-codex/gpt-6.1-sol. P3D-Bench has no score for an OpenAI model, so the OpenAI models sit in the same tiers as the other paid models (Sonnet in tier1, Opus in tier2). They come after the Claude and opencode-go picks, so they run only when those accounts are blocked. No OpenAI model sits in tier0: the OpenAI quota window is shared with other work. omlx/Qwen3.8-27B-4bit is the Mac. It follows bmo in tier0 and runs only when the Mac is on. It is slow, so it takes small tasks only. No benchmark verifies it here."
   }
 }

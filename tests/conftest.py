@@ -295,6 +295,14 @@ def make_checkout(tmp_path):
 
 
 @pytest.fixture(autouse=True)
+def no_real_omlx(monkeypatch):
+    """No test may call the Mac. A test that needs it sets `omlx_healthy`."""
+    from lupin import route
+
+    monkeypatch.setattr(route, "omlx_healthy", lambda: False)
+
+
+@pytest.fixture(autouse=True)
 def clean_lupin_env(monkeypatch, tmp_path):
     """Remove LUPIN_* settings and keep loop state in this test's directory.
 
