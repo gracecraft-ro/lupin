@@ -621,14 +621,16 @@ HEAD`. It must print nothing.
 
 2. A reviewer who is not the author runs `/code-review`. A PR is ready for
    production when its latest formal review approves the current head SHA
-   (`commit_id`), with a body that is not blank. A blank `APPROVE` does not
+   (`commit_id`), with a body that is not blank and no merge conflicts. A blank `APPROVE` does not
    count, and it clears an earlier approval. The repo's full gate, as its
-   `AGENTS.md` defines it, must also pass at that SHA. A push after an approval
+   `AGENTS.md` defines it, must also pass at that SHA. With that said, if the head SHA only
+   changed in ways that are entirely unrelated to the code being reviewed,
+   there may not be a need for another formal review. A relevant push after an approval
    needs a new review. Merge `origin/main` into the branch only when GitHub
    reports `CONFLICTING`. Resolve the conflicts in that merge. Do not rebase.
    The merge is a push, so it needs a new review. A worker or reviewer never
    merges a PR.
-3. At the end of a session, run `/handoff`. It runs `lupin ledger append`.
+4. At the end of a session, run `/handoff`. It runs `lupin ledger append`.
 
 ### Preview server
 
