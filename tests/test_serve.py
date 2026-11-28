@@ -6459,6 +6459,65 @@ def test_debrief_index_feed_puts_a_quiet_window_on_one_line_with_its_link(tmp_pa
     assert "<li class=quiet><a href='/debrief?machine=jesus&amp;repo=widgets&amp;file=20261002-090000-6h.md'>widgets</a>" in body
 
 
+def _debrief_index(query):
+    handler = _get_handler(f"/debrief?{query}", {})
+    handler.do_GET()
+    return handler.reply.call_args.args[0].decode()
+
+
+def test_debrief_index_filters_by_repo_and_window_and_combines_both(tmp_path, monkeypatch):
+    monkeypatch.setattr(serve, "STATE_DIR", str(tmp_path))
+    _write_debrief_file(tmp_path, "widgets", "20261002-090000-6h.md", "# w six\n")
+    _write_debrief_file(tmp_path, "widgets", "20261001-090000-7d.md", "# w week\n")
+    _write_debrief_file(tmp_path, "gadgets", "20261002-090000-6h.md", "# g six\n")
+
+    by_repo = _debrief_index("repo=widgets")
+    assert "file=20261002-090000-6h.md'" in by_repo and "file=20261001-090000-7d.md'" in by_repo
+    assert "repo=gadgets&amp;file=" not in by_repo
+
+    by_window = _debrief_index("window=7d")
+    assert "file=20261001-090000-7d.md'" in by_window and "file=20261002-090000-6h.md'" not in by_window
+
+    both = _debrief_index("repo=widgets&window=6h")
+    assert "repo=widgets&amp;file=20261002-090000-6h.md'" in both
+    assert "file=20261001-090000-7d.md'" not in both and "repo=gadgets&amp;file=" not in both
+    # Each pill keeps the other filter, so the two can be combined from the page.
+    assert "href='/debrief?repo=widgets&amp;window=12h'" in both
+    assert "href='/debrief?repo=gadgets&amp;window=6h'" in both
+
+
+def test_debrief_index_no_match_says_so_and_offers_a_clear_link(tmp_path, monkeypatch):
+    monkeypatch.setattr(serve, "STATE_DIR", str(tmp_path))
+    _write_debrief_file(tmp_path, "widgets", "20261002-090000-6h.md", "# w six\n")
+
+    body = _debrief_index("repo=nope")
+    assert "No debriefs match these filters. <a href='/debrief'>Clear filters</a>" in body
+    assert "file=20261002-090000-6h.md'" not in body
+    assert "file=20261002-090000-6h.md'" not in _debrief_index("repo=widgets&window=7d")
+
+
+def test_debrief_index_unknown_window_shows_all_and_filter_values_are_escaped(tmp_path, monkeypatch):
+    monkeypatch.setattr(serve, "STATE_DIR", str(tmp_path))
+    _write_debrief_file(tmp_path, "widgets", "20261002-090000-6h.md", "# w six\n")
+    _write_debrief_file(tmp_path, "gadgets", "20261002-090000-6h.md", "# g six\n")
+
+    body = _debrief_index("window=5h")
+    assert "repo=widgets&amp;file=20261002-090000-6h.md'" in body
+    assert "repo=gadgets&amp;file=20261002-090000-6h.md'" in body
+
+    hostile = _debrief_index("repo=%3Cimg+src%3Dx%3E")
+    assert "No debriefs match these filters" in hostile
+    assert "<img src=x>" not in hostile
+
+
+def test_debrief_index_feed_pictures_fill_the_card_width(tmp_path, monkeypatch):
+    monkeypatch.setattr(serve, "STATE_DIR", str(tmp_path))
+
+    body = _debrief_index("")
+    assert ".feed img{display:block;width:100%;height:auto" in body
+    assert ".feed img{width:200px" not in body
+
+
 def test_image_route_serves_a_picture_a_worker_copied_to_redis_without_asking_github(monkeypatch, redis_port, flush_redis):
     import base64
     import io

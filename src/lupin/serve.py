@@ -4060,8 +4060,8 @@ FEED_CSS = (
     ".feed h3{font:600 1rem var(--sans);margin:0 0 .2rem;overflow-wrap:anywhere}"
     ".feed p{margin:.3rem 0;overflow-wrap:anywhere}"
     ".feed ul{padding-left:1.2rem;margin:.3rem 0}"
-    ".feed .pics{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:.5rem}"
-    ".feed img{width:200px;max-width:100%;height:auto;border-radius:10px;border:1px solid var(--line)}"
+    ".feed .pics{display:grid;gap:.5rem;margin-top:.5rem}"
+    ".feed img{display:block;width:100%;height:auto;border-radius:10px;border:1px solid var(--line)}"
 )
 
 
@@ -4079,7 +4079,36 @@ def _feed_pictures(digest_text: str, repo: str) -> str:
     return f"<div class=pics>{shown}</div>" if shown else ""
 
 
-def render_debrief_index(items: list[dict]) -> bytes:
+def _debrief_href(repo: str, window: str) -> str:
+    """The index URL with these filters. An empty filter is left out."""
+    params = [f"{key}={quote(value, safe='')}" for key, value in (("repo", repo), ("window", window)) if value]
+    return "/debrief" + ("?" + "&amp;".join(params) if params else "")
+
+
+def _render_debrief_filters(items: list[dict], repo: str, window: str) -> str:
+    """Repository and window pills. Each pill keeps the other filter, so both can combine."""
+    repos = sorted({item["repo"] for item in items})
+    by_repo = [("", "All repos"), *((name, name) for name in repos)]
+    by_window = [("", "All windows"), *((period, period) for period in debrief.PERIODS)]
+
+    def nav(label: str, options: list[tuple[str, str]], active: str, href_for) -> str:
+        pills = "".join(
+            f"<a class='pill{' on' if value == active else ''}' href='{href_for(value)}'"
+            f"{' aria-current=page' if value == active else ''} style='display:inline-block'>{esc(text)}</a>"
+            for value, text in options
+        )
+        return f"<nav class=row aria-label='{label}'>{pills}</nav>"
+
+    return (
+        nav("Debrief repository filters", by_repo, repo, lambda value: _debrief_href(value, window))
+        + nav("Debrief window filters", by_window, window, lambda value: _debrief_href(repo, value))
+    )
+
+
+def render_debrief_index(items: list[dict], *, repo: str = "", window: str = "") -> bytes:
+    if window not in debrief.PERIODS:
+        window = ""  # An unknown window shows every entry. The Repos page does the same for its filter.
+
     def link(item: dict) -> str:
         query = f"repo={quote(item['repo'], safe='')}&amp;file={quote(item['name'], safe='')}"
         if item["machine"]:
@@ -4100,13 +4129,24 @@ def render_debrief_index(items: list[dict]) -> bytes:
             body = _feed_text(item["digest"], item["repo"]) + _feed_pictures(item["digest"], item["repo"])
         return f"<li><h3>{heading}</h3><p class=dim>{machine}{flag}</p>{body}</li>"
 
-    rows = "".join(entry(item) for item in items)
-    listing = f"<ul class=feed>{rows}</ul>" if rows else (
-        "<div class=dim><p>No debriefs yet.</p>"
-        "<p>Debriefs are written to the local <code>debriefs/</code> folder. "
-        "The fleet shares their digests here. Run <code>lupin agent</code> "
-        "to write periodic debriefs.</p></div>"
-    )
+    if not items:
+        listing = (
+            "<div class=dim><p>No debriefs yet.</p>"
+            "<p>Debriefs are written to the local <code>debriefs/</code> folder. "
+            "The fleet shares their digests here. Run <code>lupin agent</code> "
+            "to write periodic debriefs.</p></div>"
+        )
+    else:
+        shown = [
+            item for item in items
+            if (not repo or item["repo"] == repo)
+            and (not window or digest.period_of(item["name"]) == window)
+        ]
+        rows = "".join(entry(item) for item in shown)
+        listing = _render_debrief_filters(items, repo, window) + (
+            f"<ul class=feed>{rows}</ul>" if rows else
+            "<p class=dim>No debriefs match these filters. <a href='/debrief'>Clear filters</a></p>"
+        )
     return page(
         "Debriefs",
         f"<header><h1>Debriefs</h1></header><div class=card>{listing}</div>",
@@ -4456,8 +4496,9 @@ class Handler(BaseHTTPRequestHandler):
         connection = self.fleet_connection
         repo = (query.get("repo") or "").strip()
         name = (query.get("file") or "").strip()
-        if not repo and not name:
-            self.reply(render_debrief_index(debrief_items(root, connection)))
+        if not name:
+            window = (query.get("window") or "").strip()
+            self.reply(render_debrief_index(debrief_items(root, connection), repo=repo, window=window))
             return
         here = socket.gethostname()
         machine = (query.get("machine") or "").strip() or here
