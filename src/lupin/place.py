@@ -121,7 +121,7 @@ _ISSUE_NUMBER_RE = re.compile(r"^#?(\d+)$")
 # Local/shared-GPU inference: these providers run on the machine itself, so
 # they have no cloud quota row. The fleet's `bmo` slot limits concurrency,
 # not which machine can serve the model.
-_NO_QUOTA_PROVIDERS = frozenset({"bmo", "local"})
+_NO_QUOTA_PROVIDERS = frozenset({"bmo", "local", "omlx"})
 
 
 def quest_focus_for(issue_number: str | None, connection: dict) -> str | None:
@@ -285,8 +285,8 @@ def _filter_candidates(
     machine without them would send the work to a machine that cannot make
     the call, so the heartbeat's own data decides who can serve what.
 
-    `bmo` and `local` are the exception: they have no cloud quota row at
-    all. They are local/shared-GPU inference, and the fleet `bmo` slot
+    `bmo`, `local`, and `omlx` are the exception: they have no cloud quota row at
+    all. They are local/shared-GPU inference, and a fleet slot
     limits concurrency rather than the machine choice. For them only
     `offline` skips a machine; the quota entry is ignored.
     """

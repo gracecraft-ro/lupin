@@ -62,9 +62,9 @@ lupin resume [--machine M | --all] [--json]
 The agent that does the work picks the model for that provider. When quota blocks a route, Lupin first tries other choices
 in that tier, then lower tiers. It uses a fallback only when a live model
 snapshot less than seven days old shows that the fallback's input, output, and
-listed cache prices are no higher than the blocked choice. It skips `bmo:` and
-`local:` models as quota fallbacks. It does not use a higher tier to avoid a
-quota wait. If no allowed provider has quota, `route` prints a reason and a wait
+listed cache prices are no higher than the blocked choice. It skips `bmo`,
+`local`, and `omlx` providers as quota fallbacks. It does not use a higher tier
+to avoid a quota wait. If no allowed provider has quota, `route` prints a reason and a wait
 estimate when it can calculate one. `--no-bmo` skips a tier-0 `bmo:` choice.
 Add `--json` for a JSON object. A deferred route includes `reason` and
 `wait_seconds`. If the category or size is not known, `route` and
@@ -125,6 +125,14 @@ command line) holds the same fleet `bmo` slot for the whole run, and waits up
 to 300 seconds for it. bmo serves one request at a time, so this is what stops
 two runs, or a run and a digest, from using it together. The slot is released
 when the run ends. `run` fails with "bmo is in use" when the wait runs out.
+
+`omlx/Qwen3.8-27B-4bit` runs on the owner's Mac. The Mac is off by default.
+`route` picks it only for `size-xs` and `size-s`, and only when bmo is skipped
+(`--no-bmo` or `--exclude-provider bmo`).
+`GET https://omlx.in.human.tube/health` must return 200 in 3 seconds. If not,
+`route` picks the next model. `route` does not check the slot. Run an `omlx/` job under `lupin hold omlx --holder H --max 1 --wait 0
+-- <command>`. A loop and a digest take this slot without this step. They do
+not wait for it.
 
 `fetch-models` checks which model IDs each subscription can call and their
 prices. It saves the result to
@@ -330,8 +338,9 @@ for seven days. Screenshot files stay on their worker.
 
 The digest tries these models in order: bmo (`bmo:swift-1.5-iq3_xxs`), then
 `opencode-go/deepseek-v4.1-flash`, then Claude (`haiku`). It reserves the
-fleet `bmo` slot and waits up to 300 seconds. A failed or out-of-quota model
-moves to the next one. Quota and rate-limit errors do not count as tries.
+fleet `bmo` slot and waits up to 300 seconds. If bmo cannot run, the digest
+tries `omlx/Qwen3.8-27B-4bit` when the Mac is on and its slot is free. A failed
+or out-of-quota model moves to the next one. Quota and rate-limit errors do not count as tries.
 Other failed calls count, up to three tries. If every model is blocked, the
 debrief appears without a digest, and Lupin tries again later.
 

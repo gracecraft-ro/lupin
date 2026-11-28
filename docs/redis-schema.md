@@ -7,7 +7,7 @@ This is the data model `lupin` uses once the `redis` backend exists
 
 | Key | Type | Holds | Replaces |
 | --- | --- | --- | --- |
-| `slot:<name>` | sorted set (member = holder, score = expiry in ms) | `bmo`, the declared `repo:<repo>` UI cap, and enforced `loop-<repo>` fleet locks (one active worker per repo). | `omp.lock` |
+| `slot:<name>` | sorted set (member = holder, score = expiry in ms) | `bmo`, `omlx` (max 1, no local fallback), the declared `repo:<repo>` UI cap, and enforced `loop-<repo>` fleet locks (one active worker per repo). | `omp.lock` |
 | `claim:<owner>/<repo>#<n>` | string (JSON: host, session, since, generation), with a TTL | one claim per issue or PR. Generation limits rollback to one attempt. Same-holder claims and renewals give it a new value when present. GitHub's `claimed` label mirrors active issue claims, not PR claims. | nothing today |
 | `claim-index:<owner>/<repo>#<n>` | string, no TTL | target whose `claimed` label needs reconciliation | nothing today |
 | `ledger:<owner>/<repo>` | stream (`XADD`/`XRANGE`) | `ts host event issue status branch summary highlights evidence decisions next children` | `.loop/loop-state.json` is ignored; no local fallback |
@@ -477,6 +477,8 @@ that other people wrote. The digest code picks the model from the `prose` row.
 `lupin route prose size-s` shows only the provider. The digest
 tries bmo first, then `opencode-go/deepseek-v4.1-flash`, then Claude (`Haiku`).
 It reserves the fleet `bmo` slot and waits up to 300 s, because bmo can sleep.
+Between bmo and DeepSeek, it tries the Mac (`omlx/`) if `/health` returns 200
+and the `omlx` slot is free. It does not wait.
 A failed model moves to the next one. A quota or rate-limit error does not use
 a try.
 

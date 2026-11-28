@@ -23,14 +23,21 @@ and applies three adjustments:
   one tier up, to an entry on the *same* provider. A surplus is spent on that
   account, never on another account's quota.
 
+- `omlx/` models run on the Mac, which is off by default. Lupin picks one only
+  for a tier0 size, and only when `/health` returns 200.
+
 This module only decides; it never touches a lock, a scheduler, or a machine
 itself.
 """
 
 from __future__ import annotations
 
+import functools
+import http.client
 import math
 import time
+import urllib.request
+from collections.abc import Callable
 
 from . import model_fetch, pace
 from . import model_tiers as tiers_config
@@ -49,6 +56,19 @@ _SIZE_TO_TIER = {
 }
 
 _TIER_ORDER = tiers_config.TIER_ORDER
+
+# The Mac's oMLX server. This request needs no key.
+OMLX_HEALTH_URL = "https://omlx.in.human.tube/health"
+OMLX_HEALTH_TIMEOUT_S = 3.0
+
+
+def omlx_healthy() -> bool:
+    """True only when the Mac's server answers 200 within the time limit."""
+    try:
+        with urllib.request.urlopen(OMLX_HEALTH_URL, timeout=OMLX_HEALTH_TIMEOUT_S) as reply:
+            return reply.status == 200
+    except (OSError, ValueError, http.client.HTTPException):
+        return False
 
 
 class RouteInputError(ValueError):
@@ -84,6 +104,8 @@ def provider_for_model(model: str) -> str:
     quota provider "openai", which is the name `quota.py` tracks that
     account under.
 
+    `omlx/` models run on the Mac. They have no quota reading.
+
     "bmo:"/"local:" models run on local/shared-GPU inference, not a cloud
     account with a quota reading -- `pace.py` never has rows for them, so
     they are never blocked. Falls back to the model name itself for
@@ -93,6 +115,8 @@ def provider_for_model(model: str) -> str:
         return "bmo"
     if model.startswith("local:"):
         return "local"
+    if model.startswith("omlx/"):
+        return "omlx"
     if model.startswith("opencode-go/"):
         return "opencode-go"
     if model.startswith(("openai-codex/", "openai/")):
@@ -147,9 +171,9 @@ def _fallback_entries(
     """Other entries route() can try after `tier`'s selected entry.
 
     Order: the rest of `tier`'s list first, then lower tiers (nearest
-    first). A higher tier is not a fallback. Skip bmo:/local: entries so a
-    blocked cloud provider waits for its reset rather than quietly using a
-    free local model.
+    first). A higher tier is not a fallback. Skip bmo:, local:, and omlx/
+    entries so a blocked cloud provider waits for its reset rather than quietly
+    using a free local model.
     """
     tier_index = _TIER_ORDER.index(tier)
     tier_walk = (tier,) + tuple(reversed(_TIER_ORDER[:tier_index]))
@@ -164,7 +188,7 @@ def _fallback_entries(
         for entry in candidate_entries:
             if provider_for_model(entry["model"]) in excluded_providers:
                 continue
-            if entry["model"].startswith("bmo:") or entry["model"].startswith("local:"):
+            if entry["model"].startswith(("bmo:", "local:", "omlx/")):
                 continue
             entries.append(entry)
     return entries
@@ -176,8 +200,12 @@ def _initial_entry(
     excluded_providers: frozenset[str],
     *,
     bmo_available: bool = True,
+    omlx_usable: Callable[[], bool],
 ) -> tuple[str, int, dict] | None:
-    """First allowed entry in `tier`, or the nearest lower tier."""
+    """First allowed entry in `tier`, or the nearest lower tier.
+
+    An `omlx/` entry is allowed only if `tier` is tier0 and the Mac is usable.
+    """
     tier_index = _TIER_ORDER.index(tier)
     tier_walk = (tier,) + tuple(reversed(_TIER_ORDER[:tier_index]))
     for candidate_tier in tier_walk:
@@ -185,6 +213,10 @@ def _initial_entry(
             if provider_for_model(entry["model"]) in excluded_providers:
                 continue
             if not bmo_available and entry["model"].startswith("bmo:"):
+                continue
+            if entry["model"].startswith("omlx/") and not (
+                tier == "tier0" and omlx_usable()
+            ):
                 continue
             return candidate_tier, index, entry
     return None
@@ -274,6 +306,7 @@ def _apply_pacing(
     excluded_providers: frozenset[str] = frozenset(),
     *,
     bmo_available: bool = True,
+    omlx_usable: Callable[[], bool],
 ) -> dict:
     """Apply quota pacing and safe fallback rules.
 
@@ -289,7 +322,8 @@ def _apply_pacing(
     not run it.
     """
     selected = _initial_entry(
-        row, tier, excluded_providers, bmo_available=bmo_available
+        row, tier, excluded_providers,
+        bmo_available=bmo_available, omlx_usable=omlx_usable,
     )
     if selected is None:
         providers = ", ".join(sorted(excluded_providers))
@@ -362,6 +396,7 @@ def route(
     size: str,
     *,
     bmo_available: bool = True,
+    omlx_available: bool | None = None,
     primary_effort: str | None = None,
     tiers: dict | None = None,
     quota_rows: list[dict] | None = None,
@@ -370,7 +405,9 @@ def route(
     """Return a model and effort, or a quota deferral with its reason.
 
     `bmo_available=False` models a timed-out bmo lock: if tier0 has a bmo:
-    entry, skip tier0 and use tier1. `primary_effort` is the primary
+    entry and no usable `omlx/` entry, skip tier0 and use tier1.
+    `omlx_available=None` (the default) checks the Mac's `/health`, only when
+    an `omlx/` entry can be the pick. `primary_effort` is the primary
     pass's effort level ("low"/"medium"/"high"/"xhigh"); it is accepted so
     a caller can log or assert on it, but it never escalates the result --
     a review call always gets the tier's base effort, never matching a
@@ -415,6 +452,9 @@ def route(
                 f"valid: {', '.join(sorted(known_providers))}"
             )
     row = all_tiers[category]["tiers"]
+    omlx_usable = functools.cache(
+        lambda: omlx_healthy() if omlx_available is None else omlx_available
+    )
 
     needed_tier = _SIZE_TO_TIER[size]
     try:
@@ -423,6 +463,11 @@ def route(
             tier == "tier0"
             and not bmo_available
             and any(entry["model"].startswith("bmo:") for entry in row["tier0"])
+            and not (
+                "omlx" not in excluded
+                and any(entry["model"].startswith("omlx/") for entry in row["tier0"])
+                and omlx_usable()
+            )
         ):
             needed_tier = "tier1"
             tier = _resolve_tier(row, needed_tier)
@@ -446,6 +491,7 @@ def route(
         weekly_targets,
         frozenset(excluded),
         bmo_available=bmo_available,
+        omlx_usable=omlx_usable,
     )
 
 

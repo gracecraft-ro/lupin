@@ -78,6 +78,8 @@ BMO_SLOT = "bmo"
 # minutes before it answers, so 0 would fail a loop for a machine that is only
 # still waking.
 BMO_WAIT_S = 300.0
+# A run on an `omlx/` model (the Mac) takes this fleet slot. It never waits.
+OMLX_SLOT = "omlx"
 # The monitor renews the run's claims this often. A claim lasts 10 minutes.
 CLAIM_RENEW_INTERVAL = 120.0
 HANDOFF_GRACE_S = 600.0
@@ -117,7 +119,7 @@ def _active_quota_provider(metadata: dict) -> str | None:
     if provider in {"openai", "openai-codex", "opencode-go"}:
         return "openai" if provider in {"openai", "openai-codex"} else provider
     model = metadata.get("model")
-    if isinstance(model, str) and model.startswith(("bmo:", "local:")):
+    if isinstance(model, str) and model.startswith(("bmo:", "local:", "omlx/")):
         return None
     if isinstance(model, str) and "/" in model:
         return _quota_provider_for_selector(model)
@@ -2079,11 +2081,20 @@ def _bmo_model(model: object) -> bool:
     return isinstance(model, str) and model.startswith(("bmo:", "bmo/"))
 
 
+def _model_slot(model: object) -> tuple[str, float] | None:
+    """The fleet slot that a run on `model` holds, and how long to wait for it."""
+    if _bmo_model(model):
+        return BMO_SLOT, BMO_WAIT_S
+    if isinstance(model, str) and model.startswith("omlx/"):
+        return OMLX_SLOT, 0.0
+    return None
+
+
 def _renew_slot(repo: str, slot: str, lease: str, stop: threading.Event) -> None:
     """Renew `lease` each LEASE_TTL/3 until `stop` is set.
 
     A failed renewal does not stop the thread. A dropped renewal loses the
-    lease and lets a second run take bmo while the first is still using it,
+    lease and lets a second run use the server while the first still uses it,
     which is worse than retrying, so it keeps trying and reports once per
     new error.
     """
@@ -2168,33 +2179,35 @@ def _monitor_loop(
             repo, metadata, "slot_wait", slot=agent_platform, scope="agent",
             wait_seconds=wait_s,
         )
-        bmo_lease = None
-        bmo_stop = threading.Event()
-        if _bmo_model(metadata.get("model")):
+        model_lease = None
+        slot_stop = threading.Event()
+        model_slot = _model_slot(metadata.get("model"))
+        if model_slot is not None:
+            slot_name, slot_wait_s = model_slot
             _log_event(
-                repo, metadata, "slot_wait", slot=BMO_SLOT, scope="agent",
-                wait_seconds=BMO_WAIT_S,
+                repo, metadata, "slot_wait", slot=slot_name, scope="agent",
+                wait_seconds=slot_wait_s,
             )
             try:
-                bmo_lease = slots_redis.acquire(
-                    BMO_SLOT, unit_name(repo), wait=BMO_WAIT_S, ttl=LEASE_TTL,
+                model_lease = slots_redis.acquire(
+                    slot_name, unit_name(repo), wait=slot_wait_s, ttl=LEASE_TTL,
                     max_holders=1, **_redis_kwargs(),
                 )
             except slots.SlotFull:
                 _log_event(
-                    repo, metadata, "slot_wait_failed", slot=BMO_SLOT,
+                    repo, metadata, "slot_wait_failed", slot=slot_name,
                     scope="agent", reason="full",
                 )
                 raise LoopError(
-                    f"bmo is in use: Lupin's fleet {BMO_SLOT} slot is held. "
-                    "bmo serves one request at a time, so wait for it to free "
+                    f"{slot_name} is in use: Lupin's fleet {slot_name} slot is held. "
+                    f"{slot_name} takes one job at a time, so wait for it to free "
                     "or use a different model"
                 )
             threading.Thread(
-                target=_renew_slot, args=(repo, BMO_SLOT, bmo_lease, bmo_stop),
+                target=_renew_slot, args=(repo, slot_name, model_lease, slot_stop),
                 daemon=True,
             ).start()
-            _log_event(repo, metadata, "slot_acquired", slot=BMO_SLOT, scope="agent")
+            _log_event(repo, metadata, "slot_acquired", slot=slot_name, scope="agent")
         try:
             try:
                 rc = slots.hold(
@@ -2206,15 +2219,15 @@ def _monitor_loop(
                     return 0
                 raise
         finally:
-            if bmo_lease is not None:
-                bmo_stop.set()
+            if model_lease is not None:
+                slot_stop.set()
                 try:
-                    slots_redis.release(bmo_lease, **_redis_kwargs())
+                    slots_redis.release(model_lease, **_redis_kwargs())
                 except Exception as exc:  # noqa: BLE001 -- expiry frees it anyway
                     _log_current_event(
-                        repo, "slot_release_error", slot=BMO_SLOT, message=str(exc),
+                        repo, "slot_release_error", slot=slot_name, message=str(exc),
                     )
-                _log_event(repo, metadata, "slot_released", slot=BMO_SLOT, scope="agent")
+                _log_event(repo, metadata, "slot_released", slot=slot_name, scope="agent")
         if rc is None:
             return 0
         metadata["agent_exit_code"] = rc
