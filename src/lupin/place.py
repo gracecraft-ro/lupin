@@ -92,12 +92,6 @@ from . import route as route_mod
 
 CoordinatorUnreachable = machines.CoordinatorUnreachable
 
-# Moved to route.py (issue #36) -- quota pacing needs this mapping now too,
-# and route.py is the more fundamental module. Kept here under the same
-# name since this module still needs it for an unrelated reason: labeling
-# which provider a machine's quota entry is for.
-provider_for_model = route_mod.provider_for_model
-
 _CATEGORY_LABELS = {
     "coding": "code edit",
     "cad-spatial": "CAD/spatial",

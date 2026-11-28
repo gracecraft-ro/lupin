@@ -347,6 +347,22 @@ class RouteTests(unittest.TestCase):
                 "coding", "size-m", tiers=_TIERS, excluded_providers={"claudee"}, quota_rows=[]
             )
 
+    def test_unmapped_model_is_not_listed_or_accepted_as_a_provider(self):
+        tiers = {
+            "coding": {
+                "tiers": {
+                    "tier0": [{"model": "acme/new-7", "effort": "high"}],
+                    "tier1": [{"model": "sonnet", "effort": "high"}],
+                }
+            }
+        }
+        with self.assertRaisesRegex(
+            route.RouteInputError, r"unknown excluded provider\(s\) 'acme/new-7'; valid: claude"
+        ):
+            route.route(
+                "coding", "size-xs", tiers=tiers, excluded_providers={"acme/new-7"}, quota_rows=[]
+            )
+
 
 class ProviderForModelTests(unittest.TestCase):
     """Which quota provider a routed model runs on (issue #241)."""

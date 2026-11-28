@@ -139,8 +139,16 @@ title,body,labels > FILE` for the linked issue, or `gh pr view` with the same
 2. Take LEVEL from the latest `Round` review on the PR. If there is none, LEVEL
    is `size-l` for a `size-l` or `size-xl` PR and `size-m` for every other PR.
    Run `lupin route CATEGORY LEVEL --no-bmo --json`. Use the `provider` and
-   `effort` that it gives. Pick the model for that provider yourself. If the command fails, or the output has
-   `wait_seconds`, the fix worker cannot start now. Stop and report it.
+   `effort` that it gives. Pick the model for that provider from this source:
+   - `claude`: the agent tool's default or configured model.
+   - `bmo` or `omlx`: the entry for that provider in the CATEGORY row of
+     `model-tiers.json`. `frontend-ui` and `translation` have no entry.
+   - `openai` or `opencode-go`: no source. Some rows have several models for
+     one provider and effort. `route` does not give the tier. Report it.
+   - `local`: no source. The bundled `model-tiers.json` has no `local:` entry.
+     Report it.
+   If the command fails, or the output has `wait_seconds`, the fix worker
+   cannot start now. Stop and report it.
 3. Stall rule ("raise the fix worker one model tier"). At LEVEL `size-m`: when
    the same finding or failing check is in 3 verdicts in a row, change LEVEL to
    `size-l`. At LEVEL `size-l`: when the same finding or failing check is in 3
@@ -520,8 +528,8 @@ running. A reviewer in a fix cycle is still working.
 
 Use `lupin review-route --category CATEGORY --size SIZE --mode separate` to
 choose a reviewer's provider and effort. Pick the reviewer's model for that
-provider yourself. The reviewer must match or exceed the implementation worker's
-tier. For a fix cycle, use the fix worker's LEVEL or higher. If the required
+provider from the sources in "Fix worker models", step 2. The reviewer must
+match or exceed the implementation worker's tier. For a fix cycle, use the fix worker's LEVEL or higher. If the required
 LEVEL exceeds the reviewer's, dispatch a reviewer at `size-l`. Review each PR
 that needs two reviewers alone; batch only small, independent PRs. Keep visual
 and 3D reviews to one or two PRs. Prefer one tier higher when quota

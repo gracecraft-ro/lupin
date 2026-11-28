@@ -439,11 +439,13 @@ def route(
     if "" in excluded:
         raise RouteInputError("excluded provider cannot be empty")
     if excluded:
+        # An unmapped model is not a provider. Do not list it or accept it.
         known_providers = {
-            provider_for_model(entry["model"])
+            provider
             for name in valid
             for entries in all_tiers[name]["tiers"].values()
             for entry in entries
+            if (provider := provider_for_model(entry["model"])) != entry["model"]
         }
         unknown = excluded - known_providers
         if unknown:
@@ -504,8 +506,12 @@ def suggestion(choice: dict) -> dict:
     """
 
     def _pick(model_choice: dict) -> dict:
+        model = model_choice["model"]
+        provider = provider_for_model(model)
+        # provider_for_model returns the model name itself when it has no
+        # mapping. Never print that name as a provider.
         return {
-            "provider": provider_for_model(model_choice["model"]),
+            "provider": "unmapped" if provider == model else provider,
             "effort": model_choice["effort"],
         }
 

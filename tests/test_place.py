@@ -18,7 +18,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 import redis as redis_lib
 
-from lupin import cli, machines, place, quota
+from lupin import cli, machines, place, quota, route
 
 
 _AMBIENT_ENV_VARS = (
@@ -86,27 +86,33 @@ _CLAUDE_QUOTA = {"claude": {"pct_left": 62.0, "resets_at": 1_800_000_000_000, "s
 
 
 def test_provider_for_model_maps_claude_models():
-    assert place.provider_for_model("sonnet") == "claude"
-    assert place.provider_for_model("opus") == "claude"
+    assert route.provider_for_model("sonnet") == "claude"
+    assert route.provider_for_model("opus") == "claude"
     # fable runs in Claude Code: the 2026-10-08 fetch-models snapshot lists
     # claude-fable-5-1 under the claude subscription, and the coding index
     # labels it "Claude Code | Fable 5.1". Mapping it to opencode-go gated
     # the fleet's most expensive model on the wrong account's quota.
-    assert place.provider_for_model("fable") == "claude"
+    assert route.provider_for_model("fable") == "claude"
 
 
 def test_provider_for_model_maps_subscription_prefixed_models():
-    assert place.provider_for_model("opencode-go/glm-5.3") == "opencode-go"
-    assert place.provider_for_model("openai/gpt-6-luna") == "openai"
+    assert route.provider_for_model("opencode-go/glm-5.3") == "opencode-go"
+    assert route.provider_for_model("openai/gpt-6-luna") == "openai"
 
 
 def test_provider_for_model_maps_bmo_and_local_prefixes():
-    assert place.provider_for_model("bmo:qwen3.8-flash-next") == "bmo"
-    assert place.provider_for_model("local:deepseek-v4-flash-0731") == "local"
+    assert route.provider_for_model("bmo:qwen3.8-flash-next") == "bmo"
+    assert route.provider_for_model("local:deepseek-v4-flash-0731") == "local"
 
 
-def test_provider_for_model_falls_back_to_the_model_name():
-    assert place.provider_for_model("some-future-model") == "some-future-model"
+def test_provider_for_model_keeps_the_model_name_for_unmapped_models():
+    # Quota checks and --exclude-provider need the real name.
+    assert route.provider_for_model("some-future-model") == "some-future-model"
+
+
+def test_suggestion_labels_an_unmapped_model_as_unmapped():
+    result = route.suggestion({"model": "some-future-model", "effort": "high"})
+    assert result == {"provider": "unmapped", "effort": "high"}
 
 
 def test_format_duration():
