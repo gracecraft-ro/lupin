@@ -71,6 +71,7 @@ def test_digest_model_order_matches_the_prose_row():
 
     assert [model for model, _effort in chain] == [
         "bmo:swift-1.5-iq3_xxs",
+        "omlx/Qwen3.8-27B-4bit",
         "opencode-go/deepseek-v4.1-flash",
         "haiku",
     ]
