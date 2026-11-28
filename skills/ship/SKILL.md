@@ -103,6 +103,10 @@ the error. Then go to "Report and release" below.
      --head FORK_OWNER:<branch> --title "..." --body "Closes #<issue>. ..."
    ```
 
+   Every PR body has one `User impact:` line. It says what a user now sees or
+   does differently, with a number when one is relevant. A PR with no
+   user-visible change says why.
+
    Use `Closes #<issue>` when the PR completes the issue's acceptance checks.
    Use `Refs #<issue>` only when work remains after this PR merges, and name
    that work in the PR body. Write one line for each issue. If the PR closes no

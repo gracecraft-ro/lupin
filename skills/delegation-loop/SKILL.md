@@ -51,6 +51,12 @@ with `Refs #N`. When a PR closes an issue, check that
 it. Do this also for an issue opened after the PR. Say this in every worker
 brief.
 
+## State user impact
+
+Every PR body has one `User impact:` line. It says what a user now sees or does
+differently, with a number when one is relevant. A PR with no user-visible
+change says why. Say this in every worker brief.
+
 ## Owner asks come first
 
 An owner ask is a comment, review, or inline comment by the owner that no later

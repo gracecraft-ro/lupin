@@ -23,8 +23,8 @@ picture on the linked issue does not count. The reader must not need a second
 tab.
 
 - The pull request body starts with one `User impact:` line. It says what a
-  user now sees or does differently, in one sentence. A pull request with no
-  user-visible change says why.
+  user now sees or does differently, in one sentence, with a number when one is
+  relevant. A pull request with no user-visible change says why.
 - Run the checker before a review, and after each new head:
 
 ```sh

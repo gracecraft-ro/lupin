@@ -632,6 +632,11 @@ HEAD`. It must print nothing.
    with resolved conflicts needs a new review. A worker or reviewer never
    merges a PR.
 
+   Every PR body has one `User impact:` line. It says what a user now sees or
+   does differently, with a number when one is relevant. Example: "a saved doc
+   was cut at 8,174 characters and now keeps 200,000". A PR with no
+   user-visible change says why.
+
    Every PR body must say which issues it closes, one `Closes #N` line for each.
    It names other related issues with `Refs #N`. A PR that closes no issue says
    `Closes: none`. When a PR closes an issue, GitHub must show the link. Check
