@@ -65,8 +65,8 @@ count. Report each open ask in the hourly report.
 In each cycle, dispatch PR work before work on a new issue. The owner merges
 every PR into `main`. No loop, worker, or reviewer merges. An approved PR that
 waits for the owner does not block the loop. A sync merges `main` into the PR
-branch to fix a conflict. A sync is a push. It changes the head SHA (the newest
-commit on the PR branch), so the PR needs a new review.
+branch to fix a conflict. A sync changes the head SHA (the newest commit on the
+PR branch). A sync with resolved conflicts needs a new review.
 
 When a repo has many open Dependabot PRs, start one subagent to combine them
 into one PR. Give that PR high priority.
@@ -98,7 +98,9 @@ A PR is ready for production when all three are true:
 
 - It is open on upstream, `OWNER/REPO`, with base `main`.
 - Its latest formal review is an approval, and that review's `commit_id` is the
-  current head SHA (`headRefOid`). A review of an older SHA does not count. An
+  current head SHA (`headRefOid`). An approval of an older SHA counts only when
+  every later change is trivial and unrelated to the reviewed code, such as a
+  docs push, or a merge of `main` with no conflict that changes no PR file. An
   approval with a blank body does not count, and it clears an earlier approval.
 - The repo's full gate, as its `AGENTS.md` defines it, passes at that SHA.
 
@@ -545,10 +547,13 @@ git push fork HEAD:<branch>
 
 Dispatch a sync worker to merge `origin/main` into the PR branch and resolve
 conflicts. Do not rebase or force-push. The worker runs the repo gate, commits
-the merge, and reports the new SHA. A sync needs a new review. For `MERGEABLE`,
+the merge, and reports the new SHA. A sync with resolved conflicts needs a new
+review. For `MERGEABLE`,
 do not sync. For `UNKNOWN`, check again next cycle.
 
-Check that the latest formal approval matches the current `headRefOid`:
+Check that the latest formal approval matches the current `headRefOid`. If it
+does not, read the later changes against the rule in "Pull requests come
+first":
 
 ```sh
 gh api --paginate --slurp repos/OWNER/REPO/pulls/<PR-number>/reviews \
