@@ -111,8 +111,10 @@ def test_provider_for_model_keeps_the_model_name_for_unmapped_models():
 
 
 def test_suggestion_labels_an_unmapped_model_as_unmapped():
-    result = route.suggestion({"model": "some-future-model", "effort": "high"})
-    assert result == {"provider": "unmapped", "effort": "high"}
+    result = route.suggestion(
+        {"model": "some-future-model", "effort": "high", "tier": "tier0"}
+    )
+    assert result == {"provider": "unmapped", "effort": "high", "tier": "tier0"}
 
 
 def test_format_duration():
@@ -276,7 +278,7 @@ def test_place_counts_an_offline_machine_without_a_reading_as_offline(
     # has no key and is offline: it counts as offline, not as no_key.
     monkeypatch.setattr(
         place.route_mod, "route",
-        lambda *a, **kw: {"model": "opencode-go/glm-5.3", "effort": "high"},
+        lambda *a, **kw: {"tier": "tier1", "model": "opencode-go/glm-5.3", "effort": "high"},
     )
     _write_machine(
         redis_port, "ghost-no-key",
@@ -355,7 +357,9 @@ def test_place_reports_a_wait_without_filtering_machines(redis_port, flush_redis
     _write_machine(redis_port, "mac-studio", quota=_CLAUDE_QUOTA)
     monkeypatch.setattr(
         place.route_mod, "route",
-        lambda *a, **kw: {"model": "opus", "effort": "high", "wait_seconds": 295.0},
+        lambda *a, **kw: {
+            "tier": "tier2", "model": "opus", "effort": "high", "wait_seconds": 295.0,
+        },
     )
 
     result = place.place("retry backoff", _kw(redis_port))
@@ -377,6 +381,7 @@ def test_place_does_not_select_machine_for_unknown_quota_reset(
         place.route_mod,
         "route",
         lambda *a, **kw: {
+            "tier": "tier2",
             "model": "opus",
             "effort": "high",
             "wait_seconds": None,
@@ -400,6 +405,7 @@ def test_cli_place_reports_unknown_quota_reset_reason(
         place.route_mod,
         "route",
         lambda *a, **kw: {
+            "tier": "tier2",
             "model": "opus",
             "effort": "high",
             "wait_seconds": None,
@@ -433,9 +439,12 @@ def test_place_reports_routes_downgrade_and_ranks_the_new_provider(redis_port, f
     monkeypatch.setattr(
         place.route_mod, "route",
         lambda *a, **kw: {
+            "tier": "tier1",
             "model": "sonnet",
             "effort": "medium",
-            "downgraded_from": {"model": "bmo:qwen3.8-flash-next", "effort": "low"},
+            "downgraded_from": {
+                "tier": "tier0", "model": "bmo:qwen3.8-flash-next", "effort": "low",
+            },
         },
     )
 
@@ -443,7 +452,7 @@ def test_place_reports_routes_downgrade_and_ranks_the_new_provider(redis_port, f
 
     assert "model" not in result
     assert result["provider"] == "claude"
-    assert result["downgraded_from"] == {"provider": "bmo", "effort": "low"}
+    assert result["downgraded_from"] == {"provider": "bmo", "effort": "low", "tier": "tier0"}
     assert result["wait_seconds"] is None
     assert result["pick"] == "claude-backup"
 
@@ -471,7 +480,7 @@ def test_place_skips_a_machine_that_cannot_read_the_providers_quota(
     """
     monkeypatch.setattr(
         place.route_mod, "route",
-        lambda *a, **kw: {"model": "opencode-go/glm-5.3", "effort": "high"},
+        lambda *a, **kw: {"tier": "tier1", "model": "opencode-go/glm-5.3", "effort": "high"},
     )
     _write_machine(
         redis_port, "no-opencode-key",
@@ -499,7 +508,7 @@ def test_place_counts_a_read_failure_apart_from_a_missing_key(
 ):
     monkeypatch.setattr(
         place.route_mod, "route",
-        lambda *a, **kw: {"model": "opencode-go/glm-5.3", "effort": "high"},
+        lambda *a, **kw: {"tier": "tier1", "model": "opencode-go/glm-5.3", "effort": "high"},
     )
     _write_machine(
         redis_port, "flaky",
@@ -689,7 +698,7 @@ def test_cli_place_explain_names_no_key_and_read_failed_apart(
 ):
     monkeypatch.setattr(
         place.route_mod, "route",
-        lambda *a, **kw: {"model": "sonnet", "effort": "high"},
+        lambda *a, **kw: {"tier": "tier1", "model": "sonnet", "effort": "high"},
     )
     _write_machine(redis_port, "mac-studio", quota=_CLAUDE_QUOTA)
     _write_machine(

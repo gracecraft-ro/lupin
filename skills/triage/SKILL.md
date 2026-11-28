@@ -146,7 +146,7 @@ native link, so `--dag` and `--stage blocked` show it.
 
 If you are prepared to route and reserve the issue: 
 From the issue's repository checkout, `lupin place 123 --json` classifies the
-issue, suggests a provider and effort, and ranks available machines. It does
+issue, suggests a provider, effort, and tier, and ranks available machines. It does
 not claim the issue or start an agent. `lupin quota` displays the shared Redis
 snapshot and refreshes it with local provider data when this machine has
 credentials. `route()` reads quota from the local machine, so the two results

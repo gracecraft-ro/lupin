@@ -40,7 +40,7 @@ command while you hold a lease. It releases the lease when the command stops.
 
 ```sh
 $ lupin route prose size-m
-claude high
+claude high tier1
 $ lupin acquire demo --holder me --max 1
 demo:7d023867bcbed45f
 $ lupin status

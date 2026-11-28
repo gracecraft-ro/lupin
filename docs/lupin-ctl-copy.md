@@ -2,7 +2,7 @@
 
 Existing commands are kept as given: `status`, `repos`, `sessions`, `enable`, `disable`, `run`, `once`, `schedule`, `pause`, `resume`, `stop`, `peek`, `attach`, plus `join` from the mockups. New commands are `roadmap`, `place`, and `quest`. `place` is new: it is not
 the existing `lupin route <category> <size>` (which only suggests a
-`{provider, effort}` for a task). `place` takes a task already
+`{provider, effort, tier}` for a task). `place` takes a task already
 matched to a provider and decides which machine runs it. Marked **(proposed)**: those, `--dag`, `--json`, and optional `repo[#N]` on `pause`/`resume`. Rename freely.
 
 ---
@@ -313,7 +313,7 @@ Empty everywhere: `No ready tasks in any repo. Nothing to run.`
 
 The first lines show the suggested provider and every quota window:
 ```
-#418 retry backoff · code edit, small → claude high
+#418 retry backoff · code edit, small → claude high tier1
 claude quota:
   5 Hour limit: 62% left, resets in 3h 10m
   Weekly limit: 9% left, resets in 4d

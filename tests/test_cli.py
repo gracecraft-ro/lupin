@@ -1236,6 +1236,7 @@ def test_route_unknown_category_or_size_is_a_usage_error_not_a_traceback(capsys)
 
 def test_route_prints_a_reason_when_quota_defers(monkeypatch, capsys):
     result = {
+        "tier": "tier1",
         "model": "sonnet",
         "effort": "high",
         "wait_seconds": 3600,
@@ -1251,12 +1252,12 @@ def test_route_prints_a_reason_when_quota_defers(monkeypatch, capsys):
 
 
 def test_route_plain_output_names_a_provider_not_a_model(monkeypatch, capsys):
-    result = {"model": "openai-codex/gpt-6-sol", "effort": "high"}
+    result = {"tier": "tier1", "model": "openai-codex/gpt-6-sol", "effort": "high"}
     monkeypatch.setattr(cli.route_mod, "route", lambda *args, **kwargs: result)
 
     assert cli.main(["route", "coding", "size-m"]) == 0
 
-    assert capsys.readouterr().out == "openai high\n"
+    assert capsys.readouterr().out == "openai high tier1\n"
 
 
 def test_route_reports_a_bad_model_tier_file(monkeypatch, tmp_path, capsys):

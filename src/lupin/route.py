@@ -1,4 +1,4 @@
-"""Pick a {model, effort} for a (category, size) pair from model-tiers.json.
+"""Pick a {tier, model, effort} for a (category, size) pair from model-tiers.json.
 
 Moved from ghostbook.nix's hosts/jesus/loopgui/route.py (issue #203, part of
 #198's plan) at source commit 12c007705e63b08c363062487195c8003d5347d3.
@@ -144,8 +144,8 @@ def _resolve_tier(tiers: dict, tier: str) -> str:
     raise KeyError(f"no tier at or above {tier!r} in this row")
 
 
-def _lean_in_entry(row: dict, tier: str, provider: str) -> dict | None:
-    """First entry on `provider` one tier up from `tier`, or None.
+def _lean_in_entry(row: dict, tier: str, provider: str) -> tuple[str, dict] | None:
+    """(tier, entry) for the first entry on `provider` one tier up, or None.
 
     One rung only: the next tier the row has above `tier`. A lean-in must
     stay on one provider, so it never spends another account's quota. None
@@ -157,7 +157,7 @@ def _lean_in_entry(row: dict, tier: str, provider: str) -> dict | None:
         return None
     for entry in row[above[0]]:
         if provider_for_model(entry["model"]) == provider:
-            return entry
+            return above[0], entry
     return None
 
 
@@ -167,8 +167,8 @@ def _fallback_entries(
     *,
     start_index: int = 1,
     excluded_providers: frozenset[str] | set[str] = frozenset(),
-) -> list[dict]:
-    """Other entries route() can try after `tier`'s selected entry.
+) -> list[tuple[str, dict]]:
+    """(tier, entry) pairs route() can try after `tier`'s selected entry.
 
     Order: the rest of `tier`'s list first, then lower tiers (nearest
     first). A higher tier is not a fallback. Skip bmo:, local:, and omlx/
@@ -190,7 +190,7 @@ def _fallback_entries(
                 continue
             if entry["model"].startswith(("bmo:", "local:", "omlx/")):
                 continue
-            entries.append(entry)
+            entries.append((candidate_tier, entry))
     return entries
 
 
@@ -333,7 +333,7 @@ def _apply_pacing(
         )
     choice_tier, choice_index, choice = selected
     if not quota_rows:
-        return {"model": choice["model"], "effort": choice["effort"]}
+        return {"tier": choice_tier, "model": choice["model"], "effort": choice["effort"]}
 
     now_ms = time.time() * 1000
     provider = provider_for_model(choice["model"])
@@ -347,14 +347,16 @@ def _apply_pacing(
         # `_lean_in_entry` only ever returns an entry on `provider` itself, so
         # the block check above already covers the rung it moves to; nothing
         # to re-check here.
-        lean_choice = _lean_in_entry(row, choice_tier, provider)
-        if lean_choice is not None:
-            choice = lean_choice
+        lean_in = _lean_in_entry(row, choice_tier, provider)
+        if lean_in is not None:
+            choice_tier, choice = lean_in
 
     if not is_blocked:
-        return {"model": choice["model"], "effort": choice["effort"]}
+        return {"tier": choice_tier, "model": choice["model"], "effort": choice["effort"]}
 
-    blocked_choice = {"model": choice["model"], "effort": choice["effort"]}
+    blocked_choice = {
+        "tier": choice_tier, "model": choice["model"], "effort": choice["effort"],
+    }
     fallback_entries = _fallback_entries(
         row,
         choice_tier,
@@ -363,7 +365,7 @@ def _apply_pacing(
     )
     snapshot = model_fetch.latest_snapshot() if fallback_entries else None
     examined = [provider]
-    for entry in fallback_entries:
+    for entry_tier, entry in fallback_entries:
         if not _fallback_is_not_more_expensive(
             entry["model"], blocked_choice["model"], snapshot
         ):
@@ -375,6 +377,7 @@ def _apply_pacing(
             examined.append(entry_provider)
             continue
         return {
+            "tier": entry_tier,
             "model": entry["model"],
             "effort": entry["effort"],
             "downgraded_from": blocked_choice,
@@ -500,9 +503,10 @@ def route(
 def suggestion(choice: dict) -> dict:
     """Return the provider-only form of a `route()` result.
 
-    Output (CLI, JSON, place, review-route) shows a provider and an effort,
-    never a model name. The model stays internal to `route()`. Deferral
-    fields (`wait_seconds`, `reason`) pass through unchanged.
+    Output (CLI, JSON, place, review-route) shows a provider, an effort, and
+    a tier, never a model name. The tier names the row of
+    `model-tiers.json` that holds the model. Deferral fields (`wait_seconds`,
+    `reason`) pass through unchanged.
     """
 
     def _pick(model_choice: dict) -> dict:
@@ -513,6 +517,7 @@ def suggestion(choice: dict) -> dict:
         return {
             "provider": "unmapped" if provider == model else provider,
             "effort": model_choice["effort"],
+            "tier": model_choice["tier"],
         }
 
     result = _pick(choice)

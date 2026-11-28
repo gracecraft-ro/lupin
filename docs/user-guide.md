@@ -57,9 +57,11 @@ lupin pause [--machine M | --all] [--json]
 lupin resume [--machine M | --all] [--json]
 ```
 
-`route` and `classify` print a plain result by default (`provider effort`, or
-`category size`). `route`, `review-route`, and `place` suggest a provider only.
-The agent that does the work picks the model for that provider. When quota blocks a route, Lupin first tries other choices
+`route` and `classify` print a plain result by default (`provider effort tier`,
+or `category size`). `route`, `review-route`, and `place` suggest a provider,
+an effort, and a tier. They never name a model. The agent that does the work
+finds the one `model-tiers.json` entry at that category, tier, provider, and
+effort. When quota blocks a route, Lupin first tries other choices
 in that tier, then lower tiers. It uses a fallback only when a live model
 snapshot less than seven days old shows that the fallback's input, output, and
 listed cache prices are no higher than the blocked choice. It skips `bmo`,
@@ -323,8 +325,8 @@ Herdr and SSH key access must work on both machines. A missing target makes
 
 Debriefs stay as files on the worker that wrote them. Lupin also stores their
 text and digest in Redis. A digest is a short summary from a model. The digest
-code picks the model from the `prose` row. `lupin route prose size-s` shows only
-the provider. A digest says when data is missing; it
+code picks the model from the `prose` row. `lupin route prose size-s` prints a
+provider, an effort, and a tier. A digest says when data is missing; it
 does not call missing data an empty result. A period with no change gets no
 digest, and the page says "no changes". A digest is a short story with up to
 three pictures, not a PR list.

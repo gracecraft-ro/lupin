@@ -803,7 +803,7 @@ def _cmd_route(args: argparse.Namespace) -> int:
         )
         print(f"deferred: {result['reason']}{wait}")
     else:
-        print(f"{result['provider']} {result['effort']}")
+        print(f"{result['provider']} {result['effort']} {result['tier']}")
     return 0
 
 
@@ -1293,7 +1293,7 @@ def _format_place_table(result: dict) -> str:
 def _format_place_explain(result: dict) -> str:
     lines = [
         f"{result['task_label']} · {result['category_label']}, {result['size_label']}"
-        f" → {result['provider']} {result['effort']}"
+        f" → {result['provider']} {result['effort']} {result['tier']}"
     ]
     quota = result["quota"]
     if quota and quota.get("windows"):
@@ -1320,8 +1320,9 @@ def _format_place_explain(result: dict) -> str:
     if result.get("downgraded_from"):
         prior = result["downgraded_from"]
         lines.append(
-            f"{prior['provider']} {prior['effort']} was out of quota everywhere -- "
-            f"downgraded to {result['provider']} {result['effort']}"
+            f"{prior['provider']} {prior['effort']} {prior['tier']} was out of "
+            f"quota everywhere -- downgraded to "
+            f"{result['provider']} {result['effort']} {result['tier']}"
         )
     elif result.get("wait_seconds") is not None:
         wait = place_mod.format_duration(result["wait_seconds"])

@@ -362,7 +362,7 @@ def place(
         excluded_providers=excluded_providers,
     )
     suggested = route_mod.suggestion(choice)
-    provider, effort = suggested["provider"], suggested["effort"]
+    provider, effort, tier = suggested["provider"], suggested["effort"], suggested["tier"]
     wait_seconds = suggested.get("wait_seconds")
     downgraded_from = suggested.get("downgraded_from")
     reason = suggested.get("reason")
@@ -393,6 +393,7 @@ def place(
         "category_label": _CATEGORY_LABELS.get(category, category),
         "size_label": _SIZE_LABELS.get(size, size),
         "effort": effort,
+        "tier": tier,
         "provider": provider,
         "quota": quota,
         "candidates": candidates,
