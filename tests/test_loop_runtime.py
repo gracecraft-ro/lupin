@@ -1886,7 +1886,7 @@ def test_agent_workspace_directory_is_the_run_worktree_not_the_checkout(
     monkeypatch, tmp_path: Path, make_checkout
 ):
     checkout, _ = _start_harness(monkeypatch, tmp_path, make_checkout)
-    loop_runtime.start_loop("widgets", platform="omp")
+    loop_runtime.start_loop("widgets", platform="claude", model="claude-sonnet-5-5")
     metadata = loop_runtime._read_metadata("widgets")
     loop_runtime._set_loop_state("widgets", metadata, "starting")
     worktree = loop_runtime._read_metadata("widgets")["worktree"]
@@ -2549,7 +2549,7 @@ def test_start_failure_records_failed_when_the_handoff_copy_raises(
 
 def test_full_claude_slot_removes_the_new_worktree(monkeypatch, tmp_path: Path, make_checkout):
     checkout, _ = _start_harness(monkeypatch, tmp_path, make_checkout)
-    loop_runtime.start_loop("widgets", platform="omp")
+    loop_runtime.start_loop("widgets", platform="claude", model="claude-sonnet-5-5")
     metadata = loop_runtime._read_metadata("widgets")
     loop_runtime._set_loop_state("widgets", metadata, "starting")
     worktree = Path(loop_runtime._read_metadata("widgets")["worktree"])
