@@ -168,8 +168,9 @@ Include these sections:
    and any data-safety risk.
 
 Do not say all checks passed when a check was not run or a measure was
-unavailable. File each separate finding as its own ticket unless findings share
-a cause and fix. Use the repo's issue labels and P0 to P3 rules. Include user
+unavailable. Write each separate finding as its own ticket text in the report,
+unless findings share a cause and fix. Do not open issues. Use the P0 to P3
+rules. Include user
 impact, steps, expected result, evidence, a recommendation, and verifiable
 acceptance checks. Stop if continuing could cause harm.
 

@@ -42,6 +42,14 @@ workspace ID, pane ID, tab ID, and cwd (`herdr agent list` shows them).
 
 Use your tokens as efficiently as possible and control your context; have economical subagents do any tangential investigations or code changes.
 
+## Do not open issues
+
+No agent opens an issue in the repo that it works on, even when a PR would close
+the issue. Put each finding in the PR body, the review, or the report. The owner
+decides which findings become issues. Open one only when the owner asks. Say
+this in every worker brief. Environment problems go to the environment repo, as
+the repo's `AGENTS.md` says.
+
 ## Owner asks come first
 
 An owner ask is a comment, review, or inline comment by the owner that no later
@@ -698,20 +706,18 @@ lupin ledger append OWNER/REPO --event pressure-test --status blocked \
 ```
 
 Dispatch `/ui-pressure-test` as the only director for that repo. It writes
-prioritized tickets and a coverage report. Write the report to the QA register
+prioritized findings and a coverage report. Write the report to the QA register
 issue. The `ui-pressure-test` skill gives the report sections and the register
-row rules. After the agent posts the tickets, record the end:
+row rules. After the agent posts the report, record the end:
 
 ```sh
 lupin ledger append OWNER/REPO --event pressure-test --status done \
-  --summary "tickets=N; untested=M; sample_n=N; seed=SEED" \
+  --summary "findings=N; untested=M; sample_n=N; seed=SEED" \
   --evidence "<report link>"
 ```
 
-Then dispatch fix workers for the tickets. A pressure-test ticket has no pull
-request at first. Dispatch a normal implementation worker from "Dispatch work"
-for the first fix. Then use the review-fix cycle in `/code-review` on the pull
-request that it opens.
+List the findings for the owner in the handoff. Do not open issues or fix PRs
+for them until the owner asks.
 
 ## Monitor and finish
 

@@ -631,6 +631,12 @@ HEAD`. It must print nothing.
    `CONFLICTING`. Resolve the conflicts in that merge. Do not rebase. A merge
    with resolved conflicts needs a new review. A worker or reviewer never
    merges a PR.
+
+   Agents do not open issues in this repo, even when a PR would close the
+   issue. This applies to the orchestrator and to every worker. Put each
+   finding in the PR body, the review, or the report. The owner decides which
+   findings become issues. Open one only when the owner asks. Rule 6 under
+   "Rules for unattended loops" covers environment problems.
 4. At the end of a session, run `/handoff`. It runs `lupin ledger append`.
 
 ### Preview server

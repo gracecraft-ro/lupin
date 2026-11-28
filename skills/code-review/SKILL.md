@@ -151,8 +151,8 @@ A length of 0 means the review failed. Post a new review with the body.
 ## Rounds and deltas
 
 - A pull request gets at most three review rounds. From round three, report
-  only BLOCKING findings. Put the other findings in one follow-up issue and
-  label it `follow-up`.
+  only BLOCKING findings. List the other findings in the review body under
+  `Follow-up`. Do not open an issue.
 - After a push, run `git diff --name-only <old head>...<new head>`.
 - When you re-review, read the whole diff at the new head. Check the fix for
   new defects.

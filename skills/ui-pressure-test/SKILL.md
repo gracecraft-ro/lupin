@@ -338,10 +338,10 @@ Each ticket must include:
   understand or do; do not prescribe a visual style without evidence.
 - Acceptance checks that a designer or developer can verify.
 
-File the tickets in the project's issue tracker when access and project rules
-allow. If they do not, provide complete issue-ready ticket text and state why
-the tickets were not filed. Use the repo's priority and issue-type labels; do
-not invent labels or change the repo's label setup.
+Do not open issues. Put the complete issue-ready ticket text in the report.
+The owner decides which tickets to file. Open an issue only when the owner asks.
+Then use the repo's priority and issue-type labels. Do not invent labels or
+change the repo's label setup.
 
 ## Post the images on the pull request
 
@@ -389,7 +389,7 @@ Give the director's report these sections:
    evidence location. A device that did not run is `not run`, with the reason.
    Link each pull request comment.
 3. **Tickets** — each ticket ID or link, title, priority, and whether it is a
-   bug or design request. Include issue-ready text if it could not be filed.
+   bug or design request. Include issue-ready text for each ticket that is not filed.
 4. **Visual review** — the screen-by-screen list of what is ugly, cramped,
    unclear, or misaligned, with a screenshot and the reason for each item.
 5. **Design-system check** — each item that breaks the repo's design system or

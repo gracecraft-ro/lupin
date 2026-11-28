@@ -15,7 +15,7 @@ compatibility: Requires the repository's tools and GitHub CLI. Lupin and Redis a
    lupin review-route --prefetch 123 --repo OWNER/REPO
    ```
 
-   In the absence of an issue, quickly create a brief issue and claim it. Keep it concise.
+   If there is no issue, do not open one. State the problem in the PR body.
 
 2. Check `pwd`, the branch, and `git status`. Use the issue's worktree. Unless directed
    by the owner, avoid editing a shared main checkout that another loop may use. Work in a dedicated worktree if you are not on one already.
