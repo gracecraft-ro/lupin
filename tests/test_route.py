@@ -29,7 +29,7 @@ def _price_snapshot(tiers: dict | None = None) -> dict:
                     subscription, model_id = "opencode-go", model.split("/", 1)[1]
                 elif model.startswith(("openai-codex/", "openai/")):
                     subscription, model_id = "codex", model.split("/", 1)[1]
-                elif model.startswith(("bmo:", "local:")):
+                elif model.startswith(("bmo:", "local:", "omlx/")):
                     continue
                 else:
                     subscription, model_id = "claude", f"claude-{model}"
@@ -1067,6 +1067,7 @@ class PackagedTiersTests(unittest.TestCase):
                         category,
                         size,
                         bmo_available=bmo,
+                        omlx_available=True,
                         tiers={category: probed},
                         quota_rows=_grid_rows(states),
                     )

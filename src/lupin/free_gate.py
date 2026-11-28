@@ -7,9 +7,12 @@ callers could both get routed to bmo at once. `gate()` is the one layer
 that does: route first, then, only for a `bmo:` pick, try to reserve the
 real slot before calling the pick final.
 
-A non-`bmo:` pick (`sonnet`, `opus`, `local:...`) comes back unchanged --
-this module only ever gates bmo, nothing else (#37 decision 2: bmo is tried
-whenever `route()` picks it, full stop, regardless of paid-quota surplus).
+An `omlx/` pick (the Mac) takes the `omlx` slot and never waits. If the slot
+is not free, `gate()` routes again without the Mac.
+
+Every other pick (`sonnet`, `opus`, `local:...`) comes back unchanged. bmo is
+tried whenever `route()` picks it, regardless of paid-quota surplus (#37
+decision 2).
 
 No keepalive: bmo wakes and sleeps on its own power schedule
 (`waifu.nix/hosts/bmo/modules/power.nix`) whether or not a lease is held,
@@ -115,8 +118,9 @@ def gate(
     Returns `{"pick": {"model": ..., "effort": ...}, "bmo_acquired": bool,
     "lease": str | None}`. `bmo_acquired` is `False` and `lease` is `None`
     whenever the pick isn't a `bmo:` model (nothing to gate) or the slot
-    stayed full past the wait -- either way, `pick` is still route's real
-    choice, never swapped out by this function.
+    stayed full past the wait. A bmo `pick` is never swapped out. An `omlx/`
+    pick returns its `lease`, or changes to the next pick if the slot is not
+    free.
 
     `inline`/`inline_wait_s`/`deferred_buffer_s` -- see module docstring.
     `holder`/`connection`/`state_root` are the same shape every other fleet
@@ -131,10 +135,27 @@ def gate(
         tiers=tiers,
         quota_rows=quota_rows,
     )
+    conn = connection or {}
+    if pick["model"].startswith("omlx/"):
+        try:
+            lease = slots_redis.acquire(
+                "omlx", holder, max_holders=1, state_root=state_root, **conn
+            )
+        except (slots_redis.SlotFull, slots_redis.CoordinatorUnreachable):
+            pick = route_mod.route(
+                category,
+                size,
+                bmo_available=bmo_available,
+                omlx_available=False,
+                primary_effort=primary_effort,
+                tiers=tiers,
+                quota_rows=quota_rows,
+            )
+        else:
+            return {"pick": pick, "bmo_acquired": False, "lease": lease}
     if not pick["model"].startswith("bmo:"):
         return {"pick": pick, "bmo_acquired": False, "lease": None}
 
-    conn = connection or {}
     if inline:
         wait = inline_wait_s
     else:

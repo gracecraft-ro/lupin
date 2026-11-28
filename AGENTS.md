@@ -56,6 +56,10 @@ lupin pause [--machine M | --all] [--json]
 lupin resume [--machine M | --all] [--json]
 ```
 
+`route` can pick `omlx/` (the Mac) for `size-xs` and `size-s` when it skips
+bmo, and only if `https://omlx.in.human.tube/health` returns 200. It does not
+check the `omlx` slot.
+
 `route` and `classify` print a plain result by default (`model effort`, or
 `category size`). A blocked route tries the other models in its tier, then
 lower tiers. It does not use a higher tier to avoid a quota wait. Repeat
@@ -354,7 +358,8 @@ only. Screenshot files stay on their worker. The owner-blocked report does not
 capture screenshots. A GitHub attachment image is shown through the dashboard.
 
 The digest uses these models in order: bmo (`bmo:qwen3.8-flash-next`, tier0 in
-`model-tiers.json`), then `opencode-go/deepseek-v4.1-flash`, then Claude
+`model-tiers.json`), then the Mac (`omlx/`, only when it is on), then
+`opencode-go/deepseek-v4.1-flash`, then Claude
 (`haiku`). The worker reserves the fleet `bmo` slot and waits up to 300 s. A
 failed or out-of-quota model moves to the next one. Quota and rate-limit errors
 do not use a try. Other failed model calls count, with 3 tries at most. If every
@@ -541,7 +546,8 @@ not add controls that the current code cannot support.
   from one `gh pr list` call. It shows merge, checks, review, approval, claim,
   comments, description, and reviewers.
 - `src/lupin/free_gate.py`: routes, then reserves the fleet `bmo` Redis slot for
-  a `bmo:` pick before the pick is final.
+  a `bmo:` pick before the pick is final. An `omlx/` pick takes the `omlx` slot
+  with no wait.
 - `src/lupin/serve.py`, `src/lupin/roadmap.py`: the dashboard.
 - `src/lupin/quota.py`: the `/usage` page's quota reads.
 - `src/lupin/quota_cache.py`: `lupin quota`'s shared Redis cache.

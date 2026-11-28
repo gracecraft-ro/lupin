@@ -367,6 +367,27 @@ def _bmo_lease(connection: dict) -> str | None:
         return None
 
 
+def _omlx_lease(connection: dict) -> str | None:
+    """Reserve the Mac's `omlx` slot with no wait. Return None if the Mac cannot run."""
+    if not route.omlx_healthy():
+        return None
+    try:
+        return slots_redis.acquire(
+            "omlx",
+            f"digest-{socket.gethostname()}",
+            ttl=LLM_TIMEOUT_S + 60.0,
+            max_holders=1,
+            **connection,
+        )
+    except (
+        slots_redis.SlotFull,
+        slots_redis.CoordinatorUnreachable,
+        redis.exceptions.NoPermissionError,
+    ) as exc:
+        print(f"lupin digest: omlx slot: {exc}; use the next model", file=sys.stderr)
+        return None
+
+
 def _run_digest(model: str, effort: str, prompt: str) -> str:
     timeout = BMO_TIMEOUT_S if model.startswith("bmo:") else LLM_TIMEOUT_S
     argv = _argv(model, effort, prompt, timeout)
@@ -402,8 +423,8 @@ def make_digest(
 ) -> tuple[str, str]:
     """Return (digest markdown, model). Raise `DigestError` on any failure.
 
-    Tries each model in `_candidates()`: bmo, then DeepSeek V4.1 Flash, then
-    Claude. A quota error moves to the next model. Only when no model gave
+    Tries each model in `_candidates()`: bmo, the Mac (`omlx/`), DeepSeek
+    V4.1 Flash, then Claude. A quota error moves to the next model. Only when no model gave
     text is the failure returned. If every failure was a quota error, the
     error is `DigestBlocked`, so `sync` does not count it as a try.
     """
@@ -430,8 +451,9 @@ def make_digest(
     blocked = 0
     for model, effort in candidates:
         lease = None
-        if model.startswith("bmo:"):
-            lease = _bmo_lease(connection or {})
+        if model.startswith(("bmo:", "omlx/")):
+            reserve = _bmo_lease if model.startswith("bmo:") else _omlx_lease
+            lease = reserve(connection or {})
             if lease is None:
                 continue
         attempted += 1
@@ -456,7 +478,7 @@ def make_digest(
                         state_root=(connection or {}).get("state_root"),
                     )
                 except (slots_redis.CoordinatorUnreachable, redis.exceptions.NoPermissionError) as exc:
-                    print(f"lupin digest: bmo release: {exc}", file=sys.stderr)
+                    print(f"lupin digest: slot release: {exc}", file=sys.stderr)
         return limit_images(text, raw), model
     message = "; ".join(errors) or "no digest model is available"
     if attempted and blocked == attempted:
