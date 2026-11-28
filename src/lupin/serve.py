@@ -4049,9 +4049,9 @@ def debrief_items(root: Path, connection: dict) -> list[dict]:
 FEED_LINES = 3  # Digest lines in one feed entry.
 FEED_PICTURES = 3  # Pictures in one feed entry.
 FEED_CSS = (
-    ".feed{list-style:none;margin:0;padding:0}"
-    ".feed li{padding:.8rem 0;border-top:1px solid var(--line2)}"
-    ".feed li:first-child{border-top:0}"
+    ".feed{list-style:none;margin:0;padding:0;overflow-wrap:anywhere}"
+    ".feed>li{padding:.8rem 0;border-top:1px solid var(--line2)}"
+    ".feed>li:first-child{border-top:0}"
     ".feed h3{font:600 1rem var(--sans);margin:0 0 .2rem;overflow-wrap:anywhere}"
     ".feed p{margin:.3rem 0;overflow-wrap:anywhere}"
     ".feed ul{padding-left:1.2rem;margin:.3rem 0}"
