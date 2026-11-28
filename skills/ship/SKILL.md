@@ -105,7 +105,9 @@ the error. Then go to "Report and release" below.
 
    Use `Closes #<issue>` when the PR completes the issue's acceptance checks.
    Use `Refs #<issue>` only when work remains after this PR merges, and name
-   that work in the PR body.
+   that work in the PR body. Write one line for each issue. If the PR closes no
+   issue, write `Closes: none`. Then check the link with `gh pr view
+   <PR_NUMBER> --repo OWNER/<repo> --json closingIssuesReferences`.
 
 4. Request review with one comment on the PR:
 

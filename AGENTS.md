@@ -631,6 +631,12 @@ HEAD`. It must print nothing.
    `CONFLICTING`. Resolve the conflicts in that merge. Do not rebase. A merge
    with resolved conflicts needs a new review. A worker or reviewer never
    merges a PR.
+
+   Every PR body must say which issues it closes, one `Closes #N` line for each.
+   It names other related issues with `Refs #N`. A PR that closes no issue says
+   `Closes: none`. When a PR closes an issue, GitHub must show the link. Check
+   it with `gh pr view <number> --repo OWNER/REPO --json
+   closingIssuesReferences`. This also applies to an issue opened after the PR.
 4. At the end of a session, run `/handoff`. It runs `lupin ledger append`.
 
 ### Preview server

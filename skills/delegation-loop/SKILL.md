@@ -42,6 +42,15 @@ workspace ID, pane ID, tab ID, and cwd (`herdr agent list` shows them).
 
 Use your tokens as efficiently as possible and control your context; have economical subagents do any tangential investigations or code changes.
 
+## Link issues and PRs
+
+Agents can open issues. Every PR body must say which issues it closes, one
+`Closes #N` line for each, or `Closes: none`. It names other related issues
+with `Refs #N`. When a PR closes an issue, check that
+`gh pr view <number> --repo OWNER/REPO --json closingIssuesReferences` lists
+it. Do this also for an issue opened after the PR. Say this in every worker
+brief.
+
 ## Owner asks come first
 
 An owner ask is a comment, review, or inline comment by the owner that no later

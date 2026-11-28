@@ -148,6 +148,11 @@ gh api --paginate --slurp repos/OWNER/REPO/pulls/<number>/reviews \
 
 A length of 0 means the review failed. Post a new review with the body.
 
+## Issue links
+
+A PR body with no `Closes #N` line and no `Closes: none` line is BLOCKING. So is
+a closed issue that `closingIssuesReferences` does not list.
+
 ## Rounds and deltas
 
 - A pull request gets at most three review rounds. From round three, report
