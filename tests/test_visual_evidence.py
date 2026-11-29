@@ -1098,7 +1098,7 @@ def note(i, when, body, login="stranger", bot=False):
 
 
 class OwnerAsksTests(unittest.TestCase):
-    """owner-asks.py: a comment after the latest approval is open until a Loop: comment cites it."""
+    """owner-asks.py: a comment after the first approval is open until a Loop: comment cites it."""
 
     REPO = "octo/repo"
 
@@ -1136,11 +1136,42 @@ class OwnerAsksTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertNotIn("UNANSWERED", out)
 
-    def test_blank_approval_clears_the_baseline(self):
+    def test_blank_approval_does_not_hide_an_earlier_ask(self):
         blank = dict(APPROVAL, id=2, submitted_at="2026-01-02T05:00:00Z", body="")
         code, out = self.check([APPROVAL, blank], [note(21, "2026-01-03T00:00:00Z", "please also fix X")])
+        self.assertEqual(code, 1)
+        self.assertIn("UNANSWERED #1 comment 21", out)
+
+    def test_changes_request_does_not_hide_an_earlier_ask(self):
+        changes = dict(APPROVAL, id=3, state="CHANGES_REQUESTED", submitted_at="2026-01-04T00:00:00Z", body="Fix X.")
+        code, out = self.check([APPROVAL, changes], [note(21, "2026-01-03T00:00:00Z", "please also fix X")])
+        self.assertEqual(code, 1)
+        self.assertIn("UNANSWERED #1 comment 21", out)
+
+    def test_later_approval_does_not_close_an_open_ask(self):
+        newer = dict(APPROVAL, id=4, submitted_at="2026-01-05T00:00:00Z", body="Still good.")
+        code, out = self.check([APPROVAL, newer], [note(21, "2026-01-03T00:00:00Z", "please also fix X")])
+        self.assertEqual(code, 1)
+        self.assertIn("UNANSWERED #1 comment 21", out)
+
+    def test_round_verdict_after_approval_is_not_an_ask(self):
+        verdict = "Round 2. LEVEL: size-m. Target: silica-ephemera/lupin PR #1 at abc. Verdict: Not Approved."
+        code, out = self.check([APPROVAL], [note(21, "2026-01-03T00:00:00Z", verdict, login="gracecraft-ro")])
         self.assertEqual(code, 0)
         self.assertNotIn("UNANSWERED", out)
+
+    def test_empty_token_file_stops_with_exit_2(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            token = Path(tmp) / "token"
+            token.write_text("\n")
+            result = subprocess.run(
+                [sys.executable, str(OWNER_ASKS), "--repo", self.REPO, "--owner", "owner", "--token-file", str(token)],
+                capture_output=True,
+                text=True,
+            )
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("--token-file is empty", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
 
 
 if __name__ == "__main__":

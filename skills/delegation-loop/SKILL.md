@@ -63,13 +63,16 @@ An ask is a comment, review, or inline comment that does not start with `Loop:`
 and is either:
 
 - by the owner login, and not machine-written; or
-- posted after the PR's latest approval, by anyone.
+- posted after the PR's first approval, by anyone. Only an APPROVED review with
+  a non-blank body sets this baseline. Later reviews do not close the ask.
 
 Bot comments (for example linear-linkback) are not asks. The checker skips them.
+A verdict that starts `Round N.` is not an ask.
 
-An ask is answered when a later `Loop:` comment cites its id. A fix names the
-commit that answers it. A reply that changes no code says why. A sync merge does
-not answer an ask. A PR with an open ask is not ready for production.
+An ask is answered when a later `Loop:` comment cites its id. For an owner ask
+that needs a change, the `Loop:` reply must name the commit that answers it. A
+reply without a commit is only for recording why nothing is changed. A sync merge
+does not answer an ask. A PR with an open ask is not ready for production.
 
 Run the checker each cycle:
 
@@ -138,7 +141,7 @@ each other PR, do the first step that applies:
 4. The current head has findings or a failed gate: dispatch `/code-review`
    with the findings and gate output.
 5. The current head has no review: dispatch `/code-review`.
-5. A gate is running: wait for its result.
+6. A gate is running: wait for its result.
 
 ### Fix worker models
 

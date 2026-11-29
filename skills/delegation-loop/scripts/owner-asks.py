@@ -4,13 +4,15 @@
 An ask is a comment, review, or inline comment that is not empty and does not
 start with `Loop:`. It is an ask when either:
 - the owner login (`--owner`) wrote it, and it is not machine-written, or
-- anyone wrote it after the PR's latest approval.
+- anyone wrote it after the PR's first approval that counts, and it does not
+  start with `Round N.` (a loop verdict).
 
 Bot comments (GitHub user type `Bot`, for example linear-linkback) are skipped
-and counted. The latest approval counts only when it is APPROVED with a
-non-blank body. A later changes request or blank-body approval clears it.
-The head commit time is not used: a sync merge must not hide an ask. An ask is
-answered when a later `Loop:` comment contains its id.
+and counted. An approval counts only when it is APPROVED with a non-blank body.
+Nothing later clears the baseline: a changes request, a blank-body approval, or
+a newer approval does not close an ask. The head commit time is not used: a
+sync merge must not hide an ask. An ask is answered when a later `Loop:`
+comment contains its id.
 
 Usage:
   owner-asks.py --repo OWNER/REPO --owner LOGIN [--token-file FILE]
@@ -48,10 +50,14 @@ def gh_env(args):
     if args.token_file:
         try:
             with open(args.token_file) as handle:
-                env["GH_TOKEN"] = handle.read().strip()
+                token = handle.read().strip()
         except OSError as error:
             print(f"owner-asks.py: cannot read --token-file: {error.strerror}", file=sys.stderr)
             sys.exit(2)
+        if not token:
+            print(f"owner-asks.py: --token-file is empty: {args.token_file}", file=sys.stderr)
+            sys.exit(2)
+        env["GH_TOKEN"] = token
     return env
 
 
@@ -108,19 +114,18 @@ def is_machine(body):
     return bool(machine)
 
 
-def latest_approval(reviews):
-    """Submit time of the approval that counts, or None.
+def first_approval(reviews):
+    """Submit time of the earliest APPROVED review with a non-blank body, or None.
 
-    The latest formal review (APPROVED or CHANGES_REQUESTED) must be an approval
-    with a non-blank body. A blank-body approval or a changes request clears it.
+    Only this time sets the ask baseline. Nothing later clears it, so an ask
+    newer than the first approval stays open until a `Loop:` comment cites it.
     """
-    formal = sorted(
-        (r for r in reviews if r["state"] in ("APPROVED", "CHANGES_REQUESTED")),
-        key=lambda r: r["submitted_at"] or "",
-    )
-    if not formal or formal[-1]["state"] != "APPROVED" or not (formal[-1]["body"] or "").strip():
-        return None
-    return formal[-1]["submitted_at"]
+    times = [
+        r["submitted_at"]
+        for r in reviews
+        if r["state"] == "APPROVED" and (r["body"] or "").strip() and r["submitted_at"]
+    ]
+    return min(times) if times else None
 
 
 def ask_reason(login, when, body, owner, approved_at):
@@ -129,7 +134,7 @@ def ask_reason(login, when, body, owner, approved_at):
         return None
     if login == owner and not is_machine(body):
         return "owner"
-    if approved_at and when > approved_at:
+    if approved_at and when > approved_at and not re.match(r"Round \d+\.", body):
         return "after approval"
     return None
 
@@ -167,7 +172,7 @@ def main(argv):
             items.append(("comment", c["id"], c["created_at"], c["body"] or "", c["user"]["login"], c["user"]["type"] == "Bot"))
         for c in paged(gh, f"repos/{repo}/pulls/{n}/comments"):
             items.append(("inline", c["id"], c["created_at"], c["body"] or "", c["user"]["login"], c["user"]["type"] == "Bot"))
-        approved_at = latest_approval(reviews)
+        approved_at = first_approval(reviews)
         loops = [(t, b) for (_, _, t, b, _, _) in items if b.startswith("Loop:")]
         for kind, i, t, b, u, bot in sorted(items, key=lambda item: item[2]):
             if bot:
