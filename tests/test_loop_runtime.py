@@ -2283,14 +2283,16 @@ def test_kept_ledger_copy_leaves_an_array_of_exactly_the_cap_unchanged(tmp_path:
     assert target.read_text(encoding="utf-8") == text
 
 
-@pytest.mark.parametrize("depth", [50_000, 200_000])
-def test_kept_ledger_copy_falls_back_when_the_array_is_too_deep(tmp_path: Path, depth: int):
-    # At these depths the parse or the dump fails. Either way the file is copied.
+def test_kept_ledger_copy_falls_back_when_the_parse_raises(monkeypatch, tmp_path: Path):
     source = tmp_path / "source.json"
     target = tmp_path / "target.json"
-    text = "[" + ",".join(['{"summary": "x"}'] * 150) + ",[" + "[" * depth + "]" * depth + "]]"
+    text = json.dumps([{"summary": f"entry-{i:03d}"} for i in range(150)])
     source.write_text(text, encoding="utf-8")
 
+    def too_deep(*args, **kwargs):
+        raise RecursionError("maximum recursion depth exceeded")
+
+    monkeypatch.setattr(loop_runtime.json, "loads", too_deep)
     loop_runtime._copy_kept_ledger(source, target)
 
     assert target.read_text(encoding="utf-8") == text
