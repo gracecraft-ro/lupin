@@ -2921,7 +2921,7 @@ def test_do_post_quest_start_label_failure_shows_error_page_and_claims_nothing(
     assert claims.claims_for(["acme/repo-a"], **_kw(redis_port)) == {}
 
 
-def test_do_post_quest_stop_label_failure_shows_error_page_and_clears_the_quest(
+def test_do_post_quest_stop_label_failure_shows_error_page_and_keeps_the_quest(
     redis_port, flush_redis, monkeypatch
 ):
     locate_table = {
@@ -2948,8 +2948,9 @@ def test_do_post_quest_stop_label_failure_shows_error_page_and_clears_the_quest(
     handler.redirect.assert_not_called()
     body, status = handler.reply.call_args[0]
     assert status == 502
+    assert b"is still open" in body
     assert b"GitHub labels did not sync" in body
-    assert quest.read_quest(started["id"], _kw(redis_port)) is None
+    assert quest.read_quest(started["id"], _kw(redis_port)) is not None
     assert claims.claims_for(["acme/repo-a"], **_kw(redis_port)) == {}
 
 
