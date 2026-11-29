@@ -731,7 +731,7 @@ def sync(
                     continue
                 if current and tries >= MAX_TRIES:
                     continue
-                if is_quiet(raw):  # Nothing changed. No model call and no digest.
+                if is_quiet(raw):  # No commit and no merged PR. No model call and no digest.
                     _publish(client, machine, repo, name, raw, quiet=True)
                     continue
                 if blocked or calls >= limit:

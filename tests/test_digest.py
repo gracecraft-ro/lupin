@@ -494,7 +494,7 @@ def test_is_quiet_is_true_for_what_the_real_generator_writes_for_an_empty_period
 
 
 def test_is_quiet_is_false_when_the_generator_could_not_collect_the_data(monkeypatch):
-    # A gh time-out says nothing about what shipped. It must not read as "nothing changed".
+    # A gh time-out says nothing about what shipped. It must not read as quiet.
     assert not digest.is_quiet(_real_debrief(monkeypatch, (None, "gh time limit reached")))
 
 

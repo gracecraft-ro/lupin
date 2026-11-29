@@ -342,8 +342,9 @@ Herdr and SSH key access must work on both machines. A missing target makes
 Debriefs stay as files on the worker that wrote them. The agent also puts each
 debrief in Redis, with a digest. A digest is a short summary that a model writes
 (`src/lupin/digest.py`). `lupin route prose size-s` picks the model. A digest
-says when data is missing. It never calls missing data an empty result. A period
-with no change gets no digest, and the page says "no changes". A digest is a
+says when data is missing. It never calls missing data an empty result. A quiet
+period has no commit on the default branch and no merged PR. It gets no
+digest, and the page says "No summary for this period." A digest is a
 short story with up to 3 pictures, not a PR list. Periodic debriefs use fixed
 windows on the Los Angeles clock. The first machine to claim a window in Redis
 writes it. Only the 12-hour, 7-day, and daily owner-blocked reports are

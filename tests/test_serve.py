@@ -6398,7 +6398,7 @@ def test_debrief_page_for_a_worker_debrief_that_is_not_published_is_404(tmp_path
     assert handler.reply.call_args.args[1] == 404
 
 
-def test_debrief_index_labels_a_quiet_debrief_as_no_changes_not_as_missing_a_digest(tmp_path, monkeypatch, redis_port, flush_redis):
+def test_debrief_index_labels_a_quiet_debrief_as_no_summary_not_as_missing_a_digest(tmp_path, monkeypatch, redis_port, flush_redis):
     from lupin import digest as digest_mod
 
     monkeypatch.setattr(serve, "STATE_DIR", str(tmp_path))
@@ -6414,8 +6414,8 @@ def test_debrief_index_labels_a_quiet_debrief_as_no_changes_not_as_missing_a_dig
 
     index_body = index.reply.call_args.args[0].decode()
     page_body = page.reply.call_args.args[0].decode()
-    assert "no new commits or merged PRs" in index_body and "no digest" not in index_body
-    assert "No new commits or merged PRs in this period" in page_body
+    assert "no summary for this period" in index_body and "no digest" not in index_body
+    assert "No summary for this period." in page_body
 
 
 def test_image_route_serves_a_picture_a_worker_copied_to_redis_without_asking_github(monkeypatch, redis_port, flush_redis):
