@@ -1002,12 +1002,20 @@ def stop(quest_id: str, *, connection: dict) -> str:
     holder = f"quest:{quest_id}"
     issues = record.get("issues", [])
     targets = record.get("targets", [])
-    released = [
-        number
-        for number, target in zip(issues, targets)
-        if claim_labels.release_claim(target, holder, **connection)
-    ]
+    released = []
+    label_errors = []
+    for number, target in zip(issues, targets):
+        try:
+            if claim_labels.release_claim(target, holder, **connection):
+                released.append(number)
+        except claim_labels.ClaimLabelSyncError as exc:
+            # Redis claim is already released. Keep going so the rest still clears.
+            label_errors.append(str(exc))
     _delete_quest(quest_id, connection)
+    if label_errors:
+        raise claim_labels.ClaimLabelSyncError(
+            f"quest {quest_id} stopped, but GitHub labels did not sync: " + "; ".join(label_errors)
+        )
     if not released:
         return f"quest {quest_id} stopped · nothing left to release, branch kept"
     issue_list = " ".join(f"#{n}" for n in released)

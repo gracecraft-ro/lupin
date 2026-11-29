@@ -765,6 +765,29 @@ def test_stop_raises_quest_not_found(redis_port, flush_redis):
         quest.stop("q999", connection=_kw(redis_port))
 
 
+def test_stop_label_failure_still_releases_other_claims_and_deletes_the_record(
+    redis_port, flush_redis, monkeypatch
+):
+    locate_table = {
+        23: ("repo-a", "acme/repo-a", _issue_json(23)),
+        24: ("repo-a", "acme/repo-a", _issue_json(24)),
+    }
+    _patch_quest_boundaries(monkeypatch, locate_table, {"repos": {"repo-a": []}})
+    started = quest.start([23, 24], ["repo-a"], connection=_kw(redis_port))
+
+    def fail_first_label(target):
+        if target == "acme/repo-a#23":
+            raise claim_labels.GitHubAPIError(403, "write denied")
+
+    monkeypatch.setattr(claim_labels, "remove_claimed_label", fail_first_label)
+
+    with pytest.raises(claim_labels.ClaimLabelSyncError, match="GitHub labels did not sync"):
+        quest.stop(started["id"], connection=_kw(redis_port))
+
+    assert quest.read_quest(started["id"], _kw(redis_port)) is None
+    assert claims.claims_for(["acme/repo-a"], **_kw(redis_port)) == {}
+
+
 # --- CLI wiring ---
 
 
