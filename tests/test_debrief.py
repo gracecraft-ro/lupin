@@ -118,6 +118,7 @@ RESPONSES = {
          ],
          "updatedAt": "2026-10-02T10:30:00Z"},
     ],
+    "api": [],
 }
 
 EVENTS = [
@@ -590,6 +591,14 @@ def test_build_markdown_period_replaces_the_stop_line():
     assert "- Period: 6h" in md
     assert "- Stop:" not in md
     assert "- Stop: normal" in _markdown()
+
+
+def test_a_periodic_window_lists_a_direct_commit_on_the_default_branch():
+    commit = {"sha": "1" * 40, "commit": {"message": "fix a", "committer": {"date": "2026-10-02T10:00:00Z"}}}
+
+    md = _markdown(period="12h", responses={"api": [commit]})
+
+    assert "- Commit 1111111: fix a (2026-10-02T10:00:00Z)" in _section(md, "Shipped")
 
 
 def test_list_and_read_periodic_debriefs(tmp_path: Path):

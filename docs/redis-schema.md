@@ -463,11 +463,13 @@ the machine, repo, file name, the debrief text, the digest, the model that wrote
 it, an error text, a try count, and the publish time. Screenshot links in the
 text are replaced with plain words. Redis holds no images.
 
-A standard debrief is quiet when Shipped, Follow-up tasks, Risk and Evidence
-each hold only `- None.`. The owner-blocked report is quiet only when its
-Owner-blocked issues, Pull requests waiting for owner merge, and Data gaps
-sections each hold only `- None.`. A gap is never "None". A quiet entry has
-`quiet: true`, no model call is made, and the Debriefs page shows "no changes".
+A standard debrief is quiet when its window has no commit on the default branch
+and no merged PR. Closed issues, standing Risk items, ledger text and comments
+are not changes. A debrief with a missing-data line is never quiet. The
+owner-blocked report is quiet only when its Owner-blocked issues, Pull requests
+waiting for owner merge, and Data gaps sections each hold only `- None.`. A gap
+is never "None". A quiet entry has `quiet: true`, no model call is made, and the
+Debriefs page shows "no changes".
 
 A standard model call writes a short story with a title, a few themes and up to
 3 pictures. It is not a list of pull requests. A picture must be a GitHub

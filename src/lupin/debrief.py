@@ -245,7 +245,7 @@ def build_markdown(
 
     `past_day` is set for a backfill file. Its window is `[start, end)`. GitHub
     shows open PRs, labels and claims for today only, so those sections say
-    "not collected". The Shipped section also lists commits.
+    "not collected". Periodic and backfill files list commits in Shipped.
 
     `events` is None when the ledger was not read. `claimed` is None when
     claims were not read. A forced stop uses GitHub facts only. A section
@@ -283,7 +283,7 @@ def build_markdown(
     closed = [issue for issue in closed_all or [] if in_window(issue.get("closedAt"))]
     commits, commits_reason = (
         _day_commits(time_limit, full_name, start, end, {(pr.get("mergeCommit") or {}).get("oid") for pr in merged})
-        if past_day else ([], "")
+        if past_day or period is not None else ([], "")
     )
     lines.append("## Shipped")
     for pr in merged:
