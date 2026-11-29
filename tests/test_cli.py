@@ -1208,7 +1208,7 @@ def test_quota_plain_output_gives_the_reason_for_a_blocked_provider(monkeypatch,
     lines = capsys.readouterr().out.splitlines()
     assert "claude accounts: 0 open, 1 blocked, 0 unknown -- provider BLOCKED" in lines
     assert any(
-        line.startswith("  blocked by: 7 days: 1.0% used, over the 0.5% pace target")
+        line.startswith("  blocked by: 7 days: 1.00% used, over the 0.54% pace target")
         for line in lines
     )
     assert not any(line.startswith("openai") and "blocked by" in line for line in lines)
@@ -1225,7 +1225,7 @@ def test_quota_json_gives_block_reasons_for_each_provider(monkeypatch, capsys):
     assert out["openai"]["block_reasons"] == []
     [blocked] = out["claude"]["block_reasons"]
     assert blocked["account"] is None
-    assert blocked["reasons"][0].startswith("7 days: 1.0% used, over the 0.5% pace target")
+    assert blocked["reasons"][0].startswith("7 days: 1.00% used, over the 0.54% pace target")
 
 
 def test_quota_plain_output_counts_account_note_as_unknown(monkeypatch, capsys):

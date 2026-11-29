@@ -107,6 +107,23 @@ def _weekly_ceiling(provider: str) -> int:
     return CLAUDE_WEEKLY_BLOCK_PCT if provider == "claude" else RESERVE_PCT
 
 
+def _pct_texts(*values: float) -> list[str]:
+    """Percent texts for a reason, with one shared precision.
+
+    Starts at two decimals and adds more only when needed. Each text must
+    keep the facts: distinct values print distinct texts, and a value
+    under 100 never prints 100. `repr` is exact, so it is the last resort.
+    """
+    for digits in range(2, 16):
+        texts = [f"{value:.{digits}f}" for value in values]
+        if len(set(texts)) == len(texts) and all(
+            (value >= 100) == (float(text) >= 100)
+            for value, text in zip(values, texts)
+        ):
+            return texts
+    return [repr(value) for value in values]
+
+
 def _window_block_reason(
     row: dict, now_ms: float, weekly_targets: dict[str, float]
 ) -> str | None:
@@ -125,18 +142,22 @@ def _window_block_reason(
         daily_pct = weekly_targets[provider]
         target_pct = min(ceiling, daily_pct * elapsed_ms / DAY_MS)
         if used_pct > target_pct:
+            used_text, target_text = _pct_texts(used_pct, target_pct)
+            (daily_text,) = _pct_texts(daily_pct)
             return (
-                f"{label}: {used_pct:.1f}% used, over the {target_pct:.1f}% pace target "
-                f"({elapsed_ms / DAY_MS:.2f} days elapsed, {daily_pct:.1f}%/day)"
+                f"{label}: {used_text}% used, over the {target_text}% pace target "
+                f"({elapsed_ms / DAY_MS:.2f} days elapsed, {daily_text}%/day)"
             )
         return None
     if used_pct >= 100:
-        return f"{label}: {used_pct:.1f}% used, limit reached"
+        (used_text,) = _pct_texts(used_pct)
+        return f"{label}: {used_text}% used, limit reached"
     if used_pct >= RESERVE_PCT:
         remaining_ms = row["resets_at"] - now_ms
         if remaining_ms >= RESERVE_GRACE_MS:
+            (used_text,) = _pct_texts(used_pct)
             return (
-                f"{label}: {used_pct:.1f}% used, reset in {remaining_ms / 3_600_000:.1f} h "
+                f"{label}: {used_text}% used, reset in {remaining_ms / 3_600_000:.1f} h "
                 f"(blocked until 3 h before reset)"
             )
     return None

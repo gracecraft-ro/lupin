@@ -1,6 +1,7 @@
 """Tests for fleet-wide quota pacing and weekly targets in `pace.py`."""
 
 import os
+import random
 import unittest
 from unittest.mock import patch
 
@@ -347,14 +348,36 @@ class BlockReasonTests(unittest.TestCase):
         rows = [_row("claude", 1, 7 * DAY_MS - HOUR_MS, QuotaDuration.WEEKLY)]
         self.assertEqual(
             pace.block_reasons(rows, "claude", 0),
-            ["7 days: 1.0% used, over the 0.5% pace target (0.04 days elapsed, 12.9%/day)"],
+            ["7 days: 1.00% used, over the 0.54% pace target (0.04 days elapsed, 12.86%/day)"],
+        )
+
+    def test_reason_numbers_stay_distinct_near_the_pace_target(self):
+        elapsed_ms = 0.49 * 7 / 90 * DAY_MS
+        rows = [_row("claude", 0.52, 7 * DAY_MS - elapsed_ms, QuotaDuration.WEEKLY)]
+        self.assertEqual(
+            pace.block_reasons(rows, "claude", 0),
+            ["7 days: 0.52% used, over the 0.49% pace target (0.04 days elapsed, 12.86%/day)"],
+        )
+
+    def test_reason_shows_a_difference_of_hundredths_at_the_ceiling(self):
+        rows = [_row("claude", 90.04, 0, QuotaDuration.WEEKLY)]
+        self.assertEqual(
+            pace.block_reasons(rows, "claude", 0),
+            ["7 days: 90.04% used, over the 90.00% pace target (7.00 days elapsed, 12.86%/day)"],
+        )
+
+    def test_reserve_reason_never_prints_100_for_a_value_under_100(self):
+        rows = [_row("openai", 99.996, 4 * HOUR_MS)]
+        self.assertEqual(
+            pace.block_reasons(rows, "openai", 0),
+            ["5 hours: 99.996% used, reset in 4.0 h (blocked until 3 h before reset)"],
         )
 
     def test_reserve_reason_gives_used_and_hours_to_reset(self):
         rows = [_row("openai", 96, 4 * HOUR_MS)]
         self.assertEqual(
             pace.block_reasons(rows, "openai", 0),
-            ["5 hours: 96.0% used, reset in 4.0 h (blocked until 3 h before reset)"],
+            ["5 hours: 96.00% used, reset in 4.0 h (blocked until 3 h before reset)"],
         )
 
     def test_missing_weekly_row_gives_a_reason(self):
@@ -390,6 +413,34 @@ class BlockReasonTests(unittest.TestCase):
                     bool(pace.block_reasons(rows, provider, 0)),
                     pace.blocked(rows, provider, 0),
                 )
+
+
+class PctTextTests(unittest.TestCase):
+    """`_pct_texts()` keeps reason numbers honest at any input."""
+
+    def test_numbers_that_look_equal_at_two_decimals_stay_distinct(self):
+        self.assertEqual(pace._pct_texts(0.52, 0.49), ["0.52", "0.49"])
+        self.assertEqual(pace._pct_texts(90.001, 90), ["90.001", "90.000"])
+        self.assertEqual(pace._pct_texts(0.001, 0.0), ["0.001", "0.000"])
+
+    def test_value_under_100_never_prints_100(self):
+        self.assertEqual(pace._pct_texts(99.996), ["99.996"])
+        self.assertEqual(pace._pct_texts(99.99999999999999), ["99.99999999999999"])
+        self.assertEqual(pace._pct_texts(100), ["100.00"])
+
+    def test_tiny_values_fall_back_to_exact_text(self):
+        self.assertEqual(pace._pct_texts(1e-20, 0.0), ["1e-20", "0.0"])
+
+    def test_close_pairs_keep_their_order_and_differ(self):
+        rng = random.Random(433)
+        for _ in range(500):
+            low = rng.uniform(0, 99)
+            high = low + 10 ** -rng.randint(1, 14)
+            with self.subTest(low=low, high=high):
+                high_text, low_text = pace._pct_texts(high, low)
+                self.assertNotEqual(high_text, low_text)
+                self.assertGreater(float(high_text), float(low_text))
+                self.assertLess(float(high_text), 100)
 
 
 class HeadroomTests(unittest.TestCase):
