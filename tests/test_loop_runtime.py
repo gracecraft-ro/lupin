@@ -1264,7 +1264,7 @@ def test_start_loop_keeps_a_worker_when_a_loop_agent_runs_in_its_worktree(monkey
 
 def test_start_loop_clears_a_worker_when_only_other_agents_are_listed(monkeypatch, tmp_path: Path, make_checkout):
     other_loop = {
-        "name": "lupin-loop", "workspace_id": "workspace-9",
+        "name": loop_runtime.agent_name("gadgets"), "workspace_id": "workspace-9",
         "cwd": str(tmp_path / "state" / "worktrees" / "gadgets" / "run-1"),
     }
     user_agent = {"name": "claude", "workspace_id": "workspace-8", "cwd": "/somewhere/else"}
@@ -1277,6 +1277,37 @@ def test_start_loop_clears_a_worker_when_only_other_agents_are_listed(monkeypatc
     assert started, message
     assert unit["stops"] == 1
     assert len(launches) == 1
+
+
+@pytest.mark.parametrize("linked", ["state_dir", "agent_cwd"])
+def test_may_belong_to_loop_resolves_symlinked_paths(monkeypatch, tmp_path: Path, linked):
+    real = tmp_path / "real"
+    alias = tmp_path / "alias"
+    alias.symlink_to(real, target_is_directory=True)
+    state_dir, cwd_root = (alias, real) if linked == "state_dir" else (real, alias)
+    monkeypatch.setattr(loop_runtime, "STATE_DIR", state_dir)
+    agent = {"name": "claude", "cwd": str(cwd_root / "worktrees" / "widgets" / "run-1")}
+
+    assert loop_runtime._may_belong_to_loop(agent, "widgets")
+
+
+def test_may_belong_to_loop_checks_the_foreground_directory(monkeypatch, tmp_path: Path):
+    monkeypatch.setattr(loop_runtime, "STATE_DIR", tmp_path / "state")
+    agent = {
+        "name": "claude",
+        "cwd": str(tmp_path / "checkout" / "widgets"),
+        "foreground_cwd": str(tmp_path / "state" / "worktrees" / "widgets" / "run-1"),
+    }
+
+    assert loop_runtime._may_belong_to_loop(agent, "widgets")
+
+
+@pytest.mark.parametrize("name", [loop_runtime.AGENT_NAME, loop_runtime.agent_name("widgets")])
+def test_may_belong_to_loop_counts_this_loops_name_outside_worktrees(monkeypatch, tmp_path: Path, name):
+    monkeypatch.setattr(loop_runtime, "STATE_DIR", tmp_path / "state")
+    agent = {"name": name, "cwd": str(tmp_path / "checkout" / "widgets")}
+
+    assert loop_runtime._may_belong_to_loop(agent, "widgets")
 
 
 @pytest.mark.parametrize(
@@ -1386,6 +1417,18 @@ def test_stop_without_force_still_raises_when_herdr_cannot_be_read(monkeypatch, 
         raise loop_runtime.HerdrError("Herdr is busy")
 
     monkeypatch.setattr(loop_runtime, "_find_workspace", busy)
+
+    with pytest.raises(loop_runtime.HerdrError, match="Herdr is busy"):
+        loop_runtime.stop_loop("widgets")
+
+
+def test_stop_without_force_raises_when_a_legacy_session_cannot_be_listed(monkeypatch, tmp_path: Path):
+    _stop_harness(monkeypatch, tmp_path, agent=None)
+
+    def busy(session):
+        raise loop_runtime.HerdrError("Herdr is busy")
+
+    monkeypatch.setattr(loop_runtime, "_workspaces", busy)
 
     with pytest.raises(loop_runtime.HerdrError, match="Herdr is busy"):
         loop_runtime.stop_loop("widgets")

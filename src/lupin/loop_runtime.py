@@ -1592,14 +1592,18 @@ def _herdr_list(session: str, *args: str, key: str) -> list[dict]:
 def _may_belong_to_loop(agent: dict, repo: str) -> bool:
     """Return True unless the agent is clearly not this repo's loop.
 
-    A loop agent runs in its run worktree. An agent with no cwd and a lupin
-    name may be this loop, so it counts.
+    This loop's own agent name counts wherever the agent runs. Otherwise a cwd
+    or foreground cwd under the repo's worktree folder counts. Paths are
+    resolved, so symlinks match.
     """
-    cwd = agent.get("cwd")
-    if isinstance(cwd, str):
-        return Path(cwd).is_relative_to(STATE_DIR / "worktrees" / repo)
     name = agent.get("name")
-    return isinstance(name, str) and name.startswith("lupin-")
+    if isinstance(name, str) and name in {AGENT_NAME, agent_name(repo)}:
+        return True
+    paths = [p for p in (agent.get("cwd"), agent.get("foreground_cwd")) if isinstance(p, str)]
+    if not paths:
+        return isinstance(name, str) and name.startswith("lupin-")
+    root = (STATE_DIR / "worktrees" / repo).resolve()
+    return any(Path(p).resolve().is_relative_to(root) for p in paths)
 
 
 def _clear_stuck_worker(repo: str) -> str:
@@ -2851,6 +2855,8 @@ def stop_loop(repo: str, *, force: bool = False, grace: float = HANDOFF_GRACE_S)
         try:
             legacy_empty = session != SESSION_NAME and not _workspaces(session)
         except HerdrError:
+            if not force:
+                raise
             legacy_empty = False  # cannot tell it is empty, so keep the old server
         if legacy_empty:
             _log_event(repo, metadata, "herdr_server_stop_requested", session=session)

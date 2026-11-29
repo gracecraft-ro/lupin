@@ -291,9 +291,11 @@ when all of these are true:
 - No quota handoff is open.
 - Herdr answers, and its server runs.
 - Herdr lists no workspace with the saved workspace ID.
-- Herdr lists no agent that may belong to the loop. An agent may belong to it when
-  its working directory is under the repo's worktree folder. An agent with no
-  working directory belongs to it when its name starts with `lupin-`.
+- Herdr lists no agent that may belong to the loop. An agent may belong when its
+  name is `lupin-loop` or this repo's loop name, wherever it runs. An agent may
+  also belong when its working directory or foreground directory is under the
+  repo's worktree folder. Paths are resolved, so symlinks count. An agent with no
+  directory may belong when its name starts with `lupin-`.
 
 Otherwise the skip message gives the reason and the command to run.
 
