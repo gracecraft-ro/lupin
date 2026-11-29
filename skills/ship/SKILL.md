@@ -147,7 +147,7 @@ the `visual-evidence` skill. This section covers the upload steps only.
    and after, or the new screen if there is no before. Say what to look at. Use
    the same path in the body and in `--attach`:
 
-3. Attach the files and post the comment:
+3. Attach the files and post the comment. The first line of the body is `Loop:`:
 
    ```sh
    gh pr comment <PR_NUMBER> --repo <owner>/<repo> \

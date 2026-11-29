@@ -63,11 +63,13 @@ An ask is a comment, review, or inline comment that does not start with `Loop:`
 and is either:
 
 - by the owner login, and not machine-written; or
-- posted after the PR's first approval, by anyone. Only an APPROVED review with
-  a non-blank body sets this baseline. Later reviews do not close the ask.
+- posted after the PR's first approval, by anyone. Only an APPROVED or DISMISSED
+  review with a non-blank body sets this baseline. Later reviews do not close the
+  ask.
 
 Bot comments (for example linear-linkback) are not asks. The checker skips them.
-A verdict that starts `Round N.` is not an ask.
+A review whose body starts `Round N. LEVEL: size-x.` (a loop verdict) is not an
+ask.
 
 An ask is answered when a later `Loop:` comment cites its id. For an owner ask
 that needs a change, the `Loop:` reply must name the commit that answers it. A
@@ -797,7 +799,7 @@ nonzero on a failure.
 
 | Script | Job |
 | --- | --- |
-| `$SKILL/scripts/owner-asks.py --repo OWNER/REPO --owner LOGIN` | List asks that no `Loop:` comment cites: owner comments, and comments after the latest approval. Exit 1 when one is open. |
+| `$SKILL/scripts/owner-asks.py --repo OWNER/REPO --owner LOGIN` | List asks that no `Loop:` comment cites: owner comments, and comments after the first approval. Exit 1 when one is open. |
 | `$SKILL/scripts/quota-check.sh` | Print SPEND, HOLD, STOP, PACE, and MEM lines. |
 | `$SKILL/scripts/spend-log.sh` | Append one quota sample and print the burn per hour. |
 | `$SKILL/scripts/pr-watch.sh --repo OWNER/REPO` | Print a line when a head or its newest review changes. |

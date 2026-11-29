@@ -1154,11 +1154,42 @@ class OwnerAsksTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("UNANSWERED #1 comment 21", out)
 
-    def test_round_verdict_after_approval_is_not_an_ask(self):
+    def test_dismissed_approval_sets_the_baseline(self):
+        dismissed = dict(APPROVAL, state="DISMISSED")
+        code, out = self.check([dismissed], [note(21, "2026-01-03T00:00:00Z", "please also fix X")])
+        self.assertEqual(code, 1)
+        self.assertIn("UNANSWERED #1 comment 21", out)
+
+    def test_dismissed_then_reapproved_keeps_the_earlier_baseline(self):
+        dismissed = dict(APPROVAL, state="DISMISSED")
+        newer = dict(APPROVAL, id=5, submitted_at="2026-01-05T00:00:00Z", body="Still good.")
+        code, out = self.check([dismissed, newer], [note(21, "2026-01-03T00:00:00Z", "please also fix X")])
+        self.assertEqual(code, 1)
+        self.assertIn("UNANSWERED #1 comment 21", out)
+
+    def test_round_verdict_review_after_approval_is_not_an_ask(self):
         verdict = "Round 2. LEVEL: size-m. Target: silica-ephemera/lupin PR #1 at abc. Verdict: Not Approved."
-        code, out = self.check([APPROVAL], [note(21, "2026-01-03T00:00:00Z", verdict, login="gracecraft-ro")])
+        review = dict(APPROVAL, id=6, state="COMMENTED", submitted_at="2026-01-03T00:00:00Z", body=verdict)
+        code, out = self.check([APPROVAL, review], [])
         self.assertEqual(code, 0)
         self.assertNotIn("UNANSWERED", out)
+
+    def test_round_text_is_an_ask_unless_it_is_a_verdict_review(self):
+        # Not a verdict: the owner's "Round 2. please ..." and a stranger's "Round 3. Please ...".
+        notes = [
+            note(21, "2026-01-03T00:00:00Z", "Round 2. please fix X", login="owner"),
+            note(22, "2026-01-03T00:00:00Z", "Round 3. Please also fix the lint in foo.py"),
+        ]
+        code, out = self.check([APPROVAL], notes)
+        self.assertEqual(code, 1)
+        self.assertIn("UNANSWERED #1 comment 21 ", out)
+        self.assertIn("UNANSWERED #1 comment 22 ", out)
+
+        # A verdict in a comment, not a review, is still an ask.
+        verdict = "Round 2. LEVEL: size-m. Target: silica-ephemera/lupin PR #1 at abc. Verdict: Not Approved."
+        code, out = self.check([APPROVAL], [note(23, "2026-01-03T00:00:00Z", verdict, login="gracecraft-ro")])
+        self.assertEqual(code, 1)
+        self.assertIn("UNANSWERED #1 comment 23 ", out)
 
     def test_empty_token_file_stops_with_exit_2(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1172,6 +1203,50 @@ class OwnerAsksTests(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         self.assertIn("--token-file is empty", result.stderr)
         self.assertNotIn("Traceback", result.stderr)
+
+    def test_empty_token_path_stops_with_exit_2(self):
+        result = subprocess.run(
+            [sys.executable, str(OWNER_ASKS), "--repo", self.REPO, "--owner", "owner", "--token-file", ""],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("cannot read --token-file", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+
+    def test_non_utf8_token_file_stops_with_exit_2_and_prints_no_bytes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            token = Path(tmp) / "token"
+            token.write_bytes(b"\xff\xfe\x00example")
+            result = subprocess.run(
+                [sys.executable, str(OWNER_ASKS), "--repo", self.REPO, "--owner", "owner", "--token-file", str(token)],
+                capture_output=True,
+                text=True,
+            )
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("--token-file is not UTF-8 text", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertNotIn("example", result.stderr)
+
+
+class LoopCommentRuleTests(unittest.TestCase):
+    """The skill text that tells workers to start comments with `Loop:`, and that matches the checker."""
+
+    ROOT = Path(__file__).resolve().parents[1] / "skills"
+
+    def test_visual_evidence_comments_start_with_loop(self):
+        for skill in ("ship/SKILL.md", "ui-pressure-test/SKILL.md"):
+            text = (self.ROOT / skill).read_text(encoding="utf-8")
+            self.assertIn("`Loop:`", text, skill)
+            self.assertRegex(text, r"first line of the (body|file) is `Loop:`", skill)
+
+    def test_delegation_loop_verdict_sentence_matches_the_checker(self):
+        text = (self.ROOT / "delegation-loop" / "SKILL.md").read_text(encoding="utf-8")
+        self.assertIn(
+            "A review whose body starts `Round N. LEVEL: size-x.` (a loop verdict) is not an\nask.",
+            text,
+        )
+        self.assertIn("Only an APPROVED or DISMISSED", text.replace("\n  ", " "))
 
 
 if __name__ == "__main__":

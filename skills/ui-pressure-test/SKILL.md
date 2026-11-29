@@ -353,7 +353,7 @@ to the PR". Do not commit the images to the repo.
    request URL, not the fork name, unless the pull request is on the fork.
 2. Write the comment body in a file, such as
    `evidence/<pull-request-number>/report.md`. Name each image in the body
-   with the same path that goes into `--attach`.
+   with the same path that goes into `--attach`. The first line of the body is `Loop:`.
 3. Attach the images and post the comment:
 
    ```sh

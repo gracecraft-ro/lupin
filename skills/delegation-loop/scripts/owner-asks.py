@@ -4,11 +4,13 @@
 An ask is a comment, review, or inline comment that is not empty and does not
 start with `Loop:`. It is an ask when either:
 - the owner login (`--owner`) wrote it, and it is not machine-written, or
-- anyone wrote it after the PR's first approval that counts, and it does not
-  start with `Round N.` (a loop verdict).
+- anyone wrote it after the PR's first approval that counts.
+
+A loop verdict is never an ask: a review whose body starts `Round N. LEVEL: size-x.`.
 
 Bot comments (GitHub user type `Bot`, for example linear-linkback) are skipped
-and counted. An approval counts only when it is APPROVED with a non-blank body.
+and counted. An approval counts when it has a non-blank body and its state is
+APPROVED or DISMISSED (GitHub's state after a dismissal).
 Nothing later clears the baseline: a changes request, a blank-body approval, or
 a newer approval does not close an ask. The head commit time is not used: a
 sync merge must not hide an ask. An ask is answered when a later `Loop:`
@@ -47,10 +49,13 @@ def parse_args(argv):
 
 def gh_env(args):
     env = dict(os.environ)
-    if args.token_file:
+    if args.token_file is not None:
         try:
-            with open(args.token_file) as handle:
+            with open(args.token_file, encoding="utf-8") as handle:
                 token = handle.read().strip()
+        except UnicodeDecodeError:
+            print(f"owner-asks.py: --token-file is not UTF-8 text: {args.token_file}", file=sys.stderr)
+            sys.exit(2)
         except OSError as error:
             print(f"owner-asks.py: cannot read --token-file: {error.strerror}", file=sys.stderr)
             sys.exit(2)
@@ -94,47 +99,56 @@ def own_text(body):
 def is_machine(body):
     """True when the text is machine-written.
 
-    A worker can post under the owner login. Machine text starts with `Loop:` or
-    `Round N.`, or it is long, headed, and names a commit, a verdict, or a
-    command. Until loop work has its own GitHub login, this heuristic is the
-    only way to tell the two apart.
+    A worker can post under the owner login. Machine text starts with `Loop:`,
+    or it is long, headed, and names a commit, a verdict, or a command. Until
+    loop work has its own GitHub login, this heuristic is the only way to tell
+    the two apart.
     """
     body = own_text(body)
     if not body:
         return True
-    if body.startswith("Loop:") or re.match(r"Round \d+\.", body) or body.startswith("@/"):
+    if body.startswith("Loop:") or body.startswith("@/"):
         return True
     machine = (
         len(body) > 700
         or "##" in body
         or re.search(r"\b[0-9a-f]{9,40}\b", body)
         or re.search(r"(?i)\b(verdict|command:|head `|head:|gate run|fix for|new head)", body)
-        or re.search(r"\bR\d+-F\d+\b|^Re: |Not checked:|^Round \d", body)
+        or re.search(r"\bR\d+-F\d+\b|^Re: |Not checked:", body)
     )
     return bool(machine)
 
 
-def first_approval(reviews):
-    """Submit time of the earliest APPROVED review with a non-blank body, or None.
+VERDICT = re.compile(r"Round \d+\. LEVEL: size-[a-z]+\.")
 
-    Only this time sets the ask baseline. Nothing later clears it, so an ask
-    newer than the first approval stays open until a `Loop:` comment cites it.
+
+def is_verdict(kind, body):
+    """True for a loop verdict. Only a review carries one, so a comment never does."""
+    return kind == "review" and VERDICT.match(body) is not None
+
+
+def first_approval(reviews):
+    """Submit time of the earliest APPROVED or DISMISSED review with a non-blank body, or None.
+
+    A dismissed approval keeps its body and submit time, so it still sets the
+    baseline. Only this time sets it. Nothing later clears it, so an ask newer
+    than the first approval stays open until a `Loop:` comment cites it.
     """
     times = [
         r["submitted_at"]
         for r in reviews
-        if r["state"] == "APPROVED" and (r["body"] or "").strip() and r["submitted_at"]
+        if r["state"] in ("APPROVED", "DISMISSED") and (r["body"] or "").strip() and r["submitted_at"]
     ]
     return min(times) if times else None
 
 
-def ask_reason(login, when, body, owner, approved_at):
-    """Why a comment needs a reply, or None. Text that starts with `Loop:` never does."""
-    if body.startswith("Loop:"):
+def ask_reason(kind, login, when, body, owner, approved_at):
+    """Why a comment needs a reply, or None. `Loop:` text and loop verdicts never do."""
+    if body.startswith("Loop:") or is_verdict(kind, body):
         return None
     if login == owner and not is_machine(body):
         return "owner"
-    if approved_at and when > approved_at and not re.match(r"Round \d+\.", body):
+    if approved_at and when > approved_at:
         return "after approval"
     return None
 
@@ -178,7 +192,7 @@ def main(argv):
             if bot:
                 bots += 1
                 continue
-            reason = ask_reason(u, t, b, owner, approved_at) if b.strip() else None
+            reason = ask_reason(kind, u, t, b, owner, approved_at) if b.strip() else None
             if reason is None:
                 continue
             # "see my latest comment" style reviews are still asks, so list them.
