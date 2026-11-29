@@ -301,7 +301,10 @@ def run_pass(
             except CoordinatorUnreachable:
                 ledger_unreachable = True
                 written = "redis-unavailable"
-        repos[base] = {"name": full_name, "work_left": work[base], "event": event, "ledger": written}
+        repos[base] = {
+            "name": full_name, "work_left": work[base], "conflicts": conflicts[base],
+            "event": event, "ledger": written,
+        }
 
     report = {
         "loops": [
@@ -335,7 +338,10 @@ def _print_text(report: dict) -> None:
         repo = row.get("repo") or "unknown"
         print(f"{repo}: pane={pane} state={row['state']} unsupervised")
     for base, value in report["repos"].items():
-        print(f"{base}: {value['event']['status']}, ledger {value['ledger']}")
+        print(
+            f"{base}: {value['event']['status']}, "
+            f"{pr_status.conflict_text(value['conflicts'])}, ledger {value['ledger']}"
+        )
 
 
 def _lock_pass(state_path: Path) -> Callable[[], None] | None:
@@ -549,6 +555,9 @@ def _open_prs(connection: dict, base: str) -> list | None:
             path,
         )),
         connection=connection,
+        # Waiters must outlast the retries, and the lock must outlast the fetch.
+        lock_wait=pr_status.MERGE_BUDGET_S,
+        lock_ttl=pr_status.MERGE_BUDGET_S + 10,
     )
     if error or not isinstance(data, list):
         return None

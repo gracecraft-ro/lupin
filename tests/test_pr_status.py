@@ -655,6 +655,96 @@ class MainTests(unittest.TestCase):
         self.assertIn("…", short)
         self.assertNotIn("…", full)
 
+    def test_terminal_control_characters_from_github_are_not_printed(self):
+        pr = _pr(
+            title="Add\x1b]0;PWNED\x07 queue",
+            body="Body\x1b[2J text",
+            reviews=[
+                {
+                    "author": {"login": "al\x1bice"},
+                    "state": "APPROVED",
+                    "submittedAt": "2026-01-01T00:00:00Z",
+                    "commit_id": "head-sha",
+                    "body": "ok\x7f",
+                }
+            ],
+            comments=[
+                {
+                    "author": {"login": "bo\x00b"},
+                    "createdAt": "2026-01-02T00:00:00Z",
+                    "body": "hi\x1b]0;PWNED\x07 there\x1b[2J\rx",
+                },
+                {
+                    "author": {"login": "dan"},
+                    "createdAt": "2026-01-03T00:00:00Z",
+                    "body": "Verdict: APPROVE\x1b[2J",
+                },
+            ],
+            reviewRequests=[{"login": "car\x9bol"}],
+        )
+        code, text = self._run([], [pr])
+        self.assertEqual(code, 0)
+        self.assertNotRegex(text, r"[\x00-\x09\x0b-\x1f\x7f-\x9f]")
+        self.assertIn("Add ]0;PWNED queue", text)
+        self.assertIn("   desc: Body [2J text", text)
+        self.assertIn("   reviews: al ice APPROVED 2026-01-01T00:00:00Z: ok", text)
+        self.assertIn("   comment: bo b 2026-01-02T00:00:00Z: hi ]0;PWNED there [2J x", text)
+        self.assertIn("   reviewers: car ol", text)
+        self.assertIn("#226: dan 2026-01-03T00:00:00Z: Verdict: APPROVE [2J", text)
+        _, raw = self._run(["--json"], [pr])
+        row = json.loads(raw)["prs"][0]
+        self.assertEqual(row["title"], "Add ]0;PWNED queue")
+        self.assertEqual(row["comments"][0]["login"], "bo b")
+
+    def test_three_comments_then_a_loop_comment_shows_the_three(self):
+        pr = _pr(
+            comments=[
+                {"author": {"login": "alice"}, "createdAt": "2026-01-01T00:00:00Z", "body": "one"},
+                {"author": {"login": "bob"}, "createdAt": "2026-01-02T00:00:00Z", "body": "two"},
+                {"author": {"login": "carol"}, "createdAt": "2026-01-03T00:00:00Z", "body": "three"},
+                {"author": {"login": "bot"}, "createdAt": "2026-01-04T00:00:00Z", "body": "Loop: Review requested."},
+            ]
+        )
+        code, text = self._run([], [pr])
+        self.assertEqual(code, 0)
+        self.assertIn("comments=3", text)
+        self.assertNotIn("older cut", text)
+        self.assertNotIn("Loop:", text)
+        self.assertEqual(
+            [line for line in text.splitlines() if line.startswith("   comment: ")],
+            [
+                "   comment: alice 2026-01-01T00:00:00Z: one",
+                "   comment: bob 2026-01-02T00:00:00Z: two",
+                "   comment: carol 2026-01-03T00:00:00Z: three",
+            ],
+        )
+
+    def test_json_comments_have_the_same_contents_as_the_text(self):
+        pr = _pr(
+            comments=[
+                {"author": {"login": "alice"}, "createdAt": "2026-01-01T00:00:00Z", "body": "one"},
+                {"author": {"login": "bob"}, "createdAt": "2026-01-02T00:00:00Z", "body": "two"},
+                {"author": {"login": "carol"}, "createdAt": "2026-01-03T00:00:00Z", "body": "three"},
+                {"author": {"login": "bot"}, "createdAt": "2026-01-04T00:00:00Z", "body": "Loop: Review requested."},
+            ]
+        )
+        _, text = self._run([], [pr])
+        _, raw = self._run(["--json"], [pr])
+        row = json.loads(raw)["prs"][0]
+        expected = [
+            {"login": "alice", "created_at": "2026-01-01T00:00:00Z", "body": "one"},
+            {"login": "bob", "created_at": "2026-01-02T00:00:00Z", "body": "two"},
+            {"login": "carol", "created_at": "2026-01-03T00:00:00Z", "body": "three"},
+        ]
+        self.assertEqual(row["comments"], expected)
+        self.assertEqual(row["comments_cut"], 0)
+        self.assertEqual(row["comments_count"], 3)
+        for comment in expected:
+            self.assertIn(
+                f"   comment: {comment['login']} {comment['created_at']}: {comment['body']}",
+                text,
+            )
+
     def test_claim_absent_is_a_dash(self):
         code, text = self._run([], [_pr()])
         self.assertEqual(code, 0)

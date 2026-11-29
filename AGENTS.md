@@ -257,8 +257,9 @@ list.
 
 The pass summary also names the open PRs that conflict: `conflicts: N (#a,
 #b)`. It changes no verdict and sends no nudge. A cache miss asks `gh` again
-while `mergeable` is UNKNOWN: 3 tries in all, 5 seconds apart. A cache hit
-never asks again. A cached UNKNOWN stays up to 300 seconds.
+while `mergeable` is UNKNOWN: 3 tries in all, 5 seconds apart. A caller
+that waits for the lock waits up to 190 seconds, so it reuses that result.
+A cache hit never asks again. A cached UNKNOWN stays up to 300 seconds.
 
 The nudge is a fixed text that starts with `Supervisor:`. Lupin sends it to the
 loop's pane ID with `herdr agent prompt`. A loop with no pane ID gets no nudge.

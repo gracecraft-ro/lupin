@@ -428,6 +428,42 @@ def test_cache_miss_fetches_again_while_mergeable_is_unknown(monkeypatch):
     assert sleeps == [5]
 
 
+def test_open_prs_lock_waits_and_lasts_longer_than_the_worst_retry(monkeypatch):
+    calls, sleeps, seen = [], [], {}
+    # The default is read before the monkeypatch below replaces the function.
+    timeout = inspect.signature(supervise.roadmap._run_json).parameters["timeout"].default
+
+    def run_json(argv, cwd):
+        calls.append(argv)
+        return [{"number": 9, "isDraft": False, "mergeable": "UNKNOWN"}], None
+
+    def cached(owner, name, key, fetch, **kwargs):
+        seen.update(kwargs)
+        return fetch()
+
+    monkeypatch.setattr(supervise.roadmap, "_repo_identity", lambda path: ("acme", "widgets", None))
+    monkeypatch.setattr(supervise.roadmap, "_run_json", run_json)
+    monkeypatch.setattr(supervise.pr_status.time, "sleep", sleeps.append)
+    monkeypatch.setattr(supervise.gh_cache, "cached_gh_json", cached)
+    supervise._open_prs({}, "widgets")
+
+    assert len(calls) == 3 and sleeps == [5, 5]
+    # Worst case: every try runs to the timeout that supervise's `gh` call uses.
+    worst = len(calls) * timeout + sum(sleeps)
+    assert seen["lock_wait"] >= worst
+    assert seen["lock_ttl"] > worst
+
+
+def test_printed_pass_line_names_the_conflicting_pull_requests(tmp_path, capsys):
+    fakes = Fakes(tmp_path, [_loop(state="idle")])
+    report = supervise.run_pass(
+        **fakes.kwargs(work_left=lambda full_name, repo: (1, [], [430]), dry_run=True)
+    )
+    supervise._print_text(report)
+
+    assert "conflicts: 1 (#430), ledger dry-run" in capsys.readouterr().out
+
+
 def test_claim_permission_refusal_counts_as_unclaimed_with_a_note(monkeypatch):
     def refuse(targets, **kwargs):
         raise redis.exceptions.NoPermissionError("no permissions to run the 'multi' command")
@@ -605,7 +641,10 @@ _ALLOWED_ATTRS = {
     "roadmap": {"_repo_identity", "_run_json"},
     "roadmap_cli": {"build_roadmap"},
     "gh_cache": {"cached_gh_json"},
-    "pr_status": {"settle_merge", "conflict_text", "conflicting_numbers", "SUPERVISE_FIELDS"},
+    "pr_status": {
+        "settle_merge", "conflict_text", "conflicting_numbers", "SUPERVISE_FIELDS",
+        "MERGE_BUDGET_S",
+    },
     "claims": {"claims_for"},
     "ledger": {"read_events", "append_event"},
     "redis": {"exceptions"},

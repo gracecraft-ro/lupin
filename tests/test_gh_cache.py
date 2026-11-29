@@ -272,6 +272,32 @@ def test_canonical_machine_fetches_anyway_if_lock_busy_and_cache_still_cold(
     assert _raw_client(redis_port).get(_lock_key("issues:open")) == "other-caller"
 
 
+def test_waiter_reuses_a_fetch_that_runs_longer_than_the_default_wait(redis_port, flush_redis):
+    """`open-prs` retries can outlast LOCK_WAIT. A waiter that is given a longer
+    wait reuses the winner's result instead of running `gh` again.
+    """
+    client = _raw_client(redis_port)
+    _hold_lock(redis_port, "open-prs", "winner")
+
+    def winner_finishes():
+        time.sleep(gh_cache.LOCK_WAIT + 0.5)
+        client.set(f"{gh_cache.PREFIX}gh-cache:acme/repo:open-prs", json.dumps({"data": [{"number": 9}]}))
+        client.delete(_lock_key("open-prs"))
+
+    winner = threading.Thread(target=winner_finishes)
+    winner.start()
+    fetch = mock.Mock()
+    with mock.patch.object(machines, "hostname", return_value=PINNED_FETCHER):
+        data, error = gh_cache.cached_gh_json(
+            "acme", "repo", "open-prs", fetch, connection=_kw(redis_port),
+            lock_wait=gh_cache.LOCK_WAIT + 5, lock_ttl=gh_cache.LOCK_TTL,
+        )
+    winner.join(timeout=5)
+    assert data == [{"number": 9}]
+    assert error is None
+    fetch.assert_not_called()
+
+
 def test_concurrent_caller_that_waits_reuses_the_result_instead_of_refetching(
     redis_port, flush_redis
 ):

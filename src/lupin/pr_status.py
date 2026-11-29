@@ -66,9 +66,16 @@ INFORMAL_RE = re.compile(
 
 PREVIEW_CHARS = 160
 
+# C0 and DEL controls, and C1 controls. A terminal reads these as commands.
+_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+
 # Tries for a `gh pr list` whose `mergeable` values are UNKNOWN.
 MERGE_TRIES = 3
 MERGE_WAIT_SECONDS = 5
+# Timeout for one `gh` call. roadmap._run_json uses the same default.
+GH_TIMEOUT_S = 60
+# The longest a `gh pr list` with retries can take: every try runs to its timeout.
+MERGE_BUDGET_S = MERGE_TRIES * GH_TIMEOUT_S + (MERGE_TRIES - 1) * MERGE_WAIT_SECONDS
 
 # Each row shows its newest COMMENT_CAP comments that are not `Loop:` lines.
 COMMENT_CAP = 5
@@ -78,7 +85,7 @@ def _redact(text: str) -> str:
     return _TOKEN_RE.sub("[redacted]", text)
 
 
-def _run_gh(argv: list[str], timeout: int = 60):
+def _run_gh(argv: list[str], timeout: int = GH_TIMEOUT_S):
     """Run `gh` and return `(stdout, error)`; exactly one is None."""
     try:
         result = subprocess.run(
@@ -96,7 +103,7 @@ def _run_gh(argv: list[str], timeout: int = 60):
     return result.stdout, None
 
 
-def _run_gh_json(argv: list[str], timeout: int = 60):
+def _run_gh_json(argv: list[str], timeout: int = GH_TIMEOUT_S):
     """Run `gh` and decode its JSON; return `(data, error)`."""
     output, error = _run_gh(argv, timeout=timeout)
     if error:
@@ -177,16 +184,16 @@ def _read_claims(repo: str, connection: dict | None = None):
 def _login(entry: dict | None) -> str:
     if not isinstance(entry, dict):
         return "?"
-    return entry.get("login") or "?"
+    return _preview(entry.get("login"), full=True) or "?"
 
 
 def _when(value) -> str:
-    return str(value or "")
+    return _preview(value, full=True)
 
 
 def _preview(text, *, full: bool) -> str:
-    """Collapse whitespace, then cut to a short one-line preview."""
-    collapsed = " ".join(str(text or "").split())
+    """Replace control characters with spaces, collapse whitespace, then cut to a short one-line preview."""
+    collapsed = " ".join(_CONTROL_RE.sub(" ", str(text or "")).split())
     if full or len(collapsed) <= PREVIEW_CHARS:
         return collapsed
     return collapsed[: PREVIEW_CHARS - 1].rstrip() + "…"
@@ -352,7 +359,7 @@ def _informal_approvals(pr: dict) -> list[dict]:
                     {
                         "login": _login(comment.get("author")),
                         "created_at": _when(comment.get("createdAt")),
-                        "line": line.strip(),
+                        "line": _preview(line, full=True),
                     }
                 )
     return found
@@ -402,9 +409,9 @@ def _review_requests(pr: dict) -> list[str]:
     for request in pr.get("reviewRequests") or []:
         if not isinstance(request, dict):
             continue
-        name = request.get("login") or request.get("name") or request.get("slug")
-        if name and str(name) not in names:
-            names.append(str(name))
+        name = _preview(request.get("login") or request.get("name") or request.get("slug"), full=True)
+        if name and name not in names:
+            names.append(name)
     return names
 
 
@@ -430,7 +437,7 @@ def analyze(pr: dict, repo: str, claim_map: dict | None = None, *, full: bool = 
     comments, comments_cut = _shown_comments(pr, full=full)
     return {
         "number": number,
-        "title": pr.get("title") or "",
+        "title": _preview(pr.get("title"), full=True),
         "head_ref_name": pr.get("headRefName") or "",
         "head_ref_oid": pr.get("headRefOid") or "",
         "merge": _merge(pr),

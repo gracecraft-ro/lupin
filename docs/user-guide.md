@@ -256,9 +256,10 @@ while the pinned cache machine is online but not running `supervise`.
 Each pass summary also names the open pull requests that conflict, as
 `conflicts: N (#a, #b)`. This changes no verdict and sends no nudge. On a cache
 miss, Lupin asks GitHub again while `mergeable` is UNKNOWN, up to 3 tries in
-all, 5 seconds apart. A cache hit does not ask again. A PR still UNKNOWN after
-3 tries is not counted as conflicting. A cached UNKNOWN stays until the cache
-expires, 300 seconds at most.
+all, 5 seconds apart. Another caller that waits for the same fetch waits up to
+190 seconds, so it reuses that result. A cache hit does not ask again. A PR still
+UNKNOWN after 3 tries is not counted as conflicting. A cached UNKNOWN stays until
+the cache expires, 300 seconds at most.
 
 The nudge starts with `Supervisor:` and goes to the loop's pane. A loop with
 no pane ID gets no nudge. Before sending, Lupin takes the loop lock without
