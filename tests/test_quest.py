@@ -655,6 +655,42 @@ def test_claim_all_releases_a_claim_whose_label_and_redis_rollback_both_failed(
     assert claims.claims_for(["acme/repo-b"], **_kw(redis_port)) == {}
 
 
+def test_start_redis_error_during_label_sync_releases_the_claim(
+    redis_port, flush_redis, monkeypatch
+):
+    locate_table = {21: ("repo-a", "acme/repo-a", _issue_json(21))}
+    _patch_quest_boundaries(monkeypatch, locate_table, {"repos": {"repo-a": []}})
+
+    def drop_sync(target, **connection):
+        raise quest.CoordinatorUnreachable("label index")
+
+    monkeypatch.setattr(claim_labels, "sync_claimed_label", drop_sync)
+
+    with pytest.raises(quest.CoordinatorUnreachable):
+        quest.start([21], ["repo-a"], connection=_kw(redis_port))
+
+    assert claims.claims_for(["acme/repo-a"], **_kw(redis_port)) == {}
+
+
+def test_start_redis_down_during_cleanup_is_reported_as_redis(
+    redis_port, flush_redis, monkeypatch
+):
+    locate_table = {21: ("repo-a", "acme/repo-a", _issue_json(21))}
+    _patch_quest_boundaries(monkeypatch, locate_table, {"repos": {"repo-a": []}})
+
+    def drop_sync(target, **connection):
+        raise quest.CoordinatorUnreachable("label index")
+
+    def drop_release(target, holder, **connection):
+        raise quest.CoordinatorUnreachable(target)
+
+    monkeypatch.setattr(claim_labels, "sync_claimed_label", drop_sync)
+    monkeypatch.setattr(claim_labels, "release_claim", drop_release)
+
+    with pytest.raises(quest.CoordinatorUnreachable, match="could not clean up all claims"):
+        quest.start([21], ["repo-a"], connection=_kw(redis_port))
+
+
 def test_next_quest_id_increments(redis_port, flush_redis):
     assert quest._next_quest_id(_kw(redis_port)) == "q1"
     assert quest._next_quest_id(_kw(redis_port)) == "q2"
@@ -789,7 +825,7 @@ def test_stop_raises_quest_not_found(redis_port, flush_redis):
         quest.stop("q999", connection=_kw(redis_port))
 
 
-def test_stop_label_failure_keeps_the_record_and_a_second_stop_clears_the_label(
+def test_stop_label_failure_releases_every_claim_and_deletes_the_record(
     redis_port, flush_redis, monkeypatch
 ):
     locate_table = {
@@ -805,22 +841,16 @@ def test_stop_label_failure_keeps_the_record_and_a_second_stop_clears_the_label(
 
     monkeypatch.setattr(claim_labels, "remove_claimed_label", fail_first_label)
 
-    with pytest.raises(claim_labels.ClaimLabelSyncError, match="GitHub labels did not sync"):
+    with pytest.raises(claim_labels.ClaimLabelSyncError, match="GitHub labels did not sync") as exc:
         quest.stop(started["id"], connection=_kw(redis_port))
 
-    assert quest.read_quest(started["id"], _kw(redis_port)) is not None
+    assert "acme/repo-a#23" in str(exc.value)
+    assert "lupin reconcile" in str(exc.value)
+    assert quest.read_quest(started["id"], _kw(redis_port)) is None
     assert claims.claims_for(["acme/repo-a"], **_kw(redis_port)) == {}
 
-    synced = []
-    monkeypatch.setattr(claim_labels, "remove_claimed_label", synced.append)
 
-    quest.stop(started["id"], connection=_kw(redis_port))
-
-    assert quest.read_quest(started["id"], _kw(redis_port)) is None
-    assert "acme/repo-a#23" in synced
-
-
-def test_stop_redis_error_after_release_is_retried_by_a_second_stop(
+def test_stop_redis_error_keeps_the_record_and_a_second_stop_finishes(
     redis_port, flush_redis, monkeypatch
 ):
     locate_table = {23: ("repo-a", "acme/repo-a", _issue_json(23))}
@@ -840,7 +870,7 @@ def test_stop_redis_error_after_release_is_retried_by_a_second_stop(
     monkeypatch.setattr(claim_labels, "sync_claimed_label", drop_first_sync)
     monkeypatch.setattr(claim_labels, "remove_claimed_label", removed.append)
 
-    with pytest.raises(claim_labels.ClaimLabelSyncError, match="still open"):
+    with pytest.raises(quest.CoordinatorUnreachable):
         quest.stop(started["id"], connection=_kw(redis_port))
     assert quest.read_quest(started["id"], _kw(redis_port)) is not None
 
