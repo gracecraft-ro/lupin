@@ -1202,6 +1202,25 @@ def test_start_loop_clears_a_stuck_worker_through_loop_state(monkeypatch, tmp_pa
     assert len(launches) == 1
 
 
+def test_start_loop_clears_a_worker_its_monitor_marked_workspace_missing(monkeypatch, tmp_path: Path, make_checkout):
+    # The real monitor finds no workspace and saves needs_attention. Start must then clear it.
+    launches, unit = _active_worker_harness(monkeypatch, tmp_path, make_checkout, workspaces=[])
+    monkeypatch.setattr(loop_runtime, "_server_running", lambda session: True)
+    monkeypatch.setattr(loop_runtime, "_ensure_server", lambda *args, **kwargs: None)
+
+    with pytest.raises(loop_runtime.LoopError, match="workspace"):
+        loop_runtime._monitor_loop("widgets", "omp", loop_runtime.SESSION_NAME, "prompt.md", False)
+    saved = loop_runtime._read_metadata("widgets")
+    assert saved["state"] == "needs_attention"
+    assert saved["reason"] == "workspace_missing"
+
+    started, message = loop_runtime.start_loop("widgets", platform="omp")
+
+    assert started, message
+    assert unit["stops"] == 1
+    assert len(launches) == 1
+
+
 _OPEN_WORKSPACE = {"id": "workspace-1", "root_pane": {"pane_id": "pane-1", "workspace_id": "workspace-1"}}
 
 

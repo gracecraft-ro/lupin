@@ -2208,6 +2208,9 @@ def _monitor_loop(
     metadata = _metadata_for_session(repo, session)
     workspace = _find_workspace(session, metadata)
     if workspace is None and metadata.get("state") in {"running", "needs_attention"}:
+        # Keep a standby's own reason. Only a running loop gets this one, as in loop_state.
+        if metadata.get("state") == "running":
+            metadata["reason"] = "workspace_missing"
         _set_loop_state(repo, metadata, "needs_attention", reason="workspace_missing")
         raise LoopError(f"saved Herdr workspace for {repo} is missing; review it before starting again")
     launch = workspace is None
@@ -2220,6 +2223,7 @@ def _monitor_loop(
         if not workspace_id:
             raise HerdrError("saved Herdr workspace has no ID")
         if _agent_state(session, workspace) != "done" and _agent_for_workspace(session, workspace_id) is None:
+            metadata["reason"] = "agent_missing"
             _set_loop_state(repo, metadata, "needs_attention", reason="agent_missing")
             raise LoopError(f"saved Herdr workspace for {repo} has no reported agent; stop it before starting again")
     workspace_id = _workspace_id(workspace)
@@ -2525,6 +2529,7 @@ def _monitor_loop(
                 if rc:
                     reason = "Herdr agent stopped with an unexpected error"
                     _log_event(repo, metadata, "agent_exit", exit_code=rc)
+                    metadata["reason"] = reason
                     _set_loop_state(
                         repo, metadata, "needs_attention", reason=reason, exit_code=rc,
                     )
@@ -2657,6 +2662,7 @@ def worker(
             repo, metadata, "slot_wait_failed", slot=f"loop-{base_repo(repo)}",
             scope="loop", reason="full",
         )
+        metadata["reason"] = "loop_slot_full"
         _set_loop_state(repo, metadata, "needs_attention", reason="loop_slot_full")
         raise LoopError(
             f"fleet loop slot loop-{base_repo(repo)} is full for {repo}; "
