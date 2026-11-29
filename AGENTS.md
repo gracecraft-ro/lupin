@@ -415,8 +415,8 @@ when one of these is true:
 - The provider has a weekly target (Claude by default), and its 7-day window is
   over its pace target or has no reset time, or the account has no 7-day row.
 
-The reason names the window that blocks. Other windows of that account then
-show `BLOCKED` with no reason of their own.
+Each window that blocks prints its own reason line, with the window name. A
+window that does not block also shows `BLOCKED`, but has no reason line.
 
 A provider can have more than one login, for example a free and a paid OpenAI
 account. `omp usage` reports each login. When a provider has more than one
