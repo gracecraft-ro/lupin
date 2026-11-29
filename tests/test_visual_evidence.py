@@ -1,10 +1,13 @@
-"""Tests for the visual-evidence skill scripts.
+"""Tests for the visual-evidence skill scripts, and owner-asks.py.
 
 The ffmpeg tests skip without ffmpeg and ffprobe. The render tests skip
 without node.
 """
 
+import contextlib
 import importlib.util
+import io
+import json
 import math
 import os
 import shutil
@@ -15,9 +18,11 @@ import tempfile
 import unittest
 import zlib
 from pathlib import Path
+from unittest import mock
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "skills" / "visual-evidence" / "scripts"
 TOOL = SCRIPTS / "visual_evidence.py"
+OWNER_ASKS = Path(__file__).resolve().parents[1] / "skills" / "delegation-loop" / "scripts" / "owner-asks.py"
 RENDER = SCRIPTS / "render_stl.mjs"
 WHITE = b"\xff\xff\xff"
 
@@ -1068,6 +1073,74 @@ class PdfTests(unittest.TestCase):
         )
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("different page counts", result.stderr)
+
+
+oa_spec = importlib.util.spec_from_file_location("owner_asks", OWNER_ASKS)
+oa = importlib.util.module_from_spec(oa_spec)
+oa_spec.loader.exec_module(oa)
+
+APPROVAL = {
+    "id": 1,
+    "state": "APPROVED",
+    "submitted_at": "2026-01-02T00:00:00Z",
+    "body": "Looks good.",
+    "user": {"login": "reviewer", "type": "User"},
+}
+
+
+def note(i, when, body, login="stranger", bot=False):
+    return {
+        "id": i,
+        "created_at": when,
+        "body": body,
+        "user": {"login": login, "type": "Bot" if bot else "User"},
+    }
+
+
+class OwnerAsksTests(unittest.TestCase):
+    """owner-asks.py: a comment after the latest approval is open until a Loop: comment cites it."""
+
+    REPO = "octo/repo"
+
+    def check(self, reviews, comments):
+        data = {
+            f"repos/{self.REPO}/pulls/1/reviews": reviews,
+            f"repos/{self.REPO}/issues/1/comments": comments,
+            f"repos/{self.REPO}/pulls/1/comments": [],
+        }
+
+        def fake_run(argv, capture_output=None, text=None, env=None):
+            body = [{"number": 1, "isDraft": False}] if argv[1] == "pr" else data[argv[-1]]
+            return subprocess.CompletedProcess(argv, 0, json.dumps(body), "")
+
+        out = io.StringIO()
+        with mock.patch.object(oa.subprocess, "run", fake_run), contextlib.redirect_stdout(out):
+            code = oa.main(["--repo", self.REPO, "--owner", "owner"])
+        return code, out.getvalue()
+
+    def test_comment_after_approval_is_open_until_a_loop_comment_cites_it(self):
+        comments = [
+            note(20, "2026-01-01T00:00:00Z", "old note"),
+            note(21, "2026-01-03T00:00:00Z", "please also fix X"),
+            note(22, "2026-01-03T00:00:00Z", "linked", login="linear-code[bot]", bot=True),
+        ]
+        code, out = self.check([APPROVAL], comments)
+        self.assertEqual(code, 1)
+        self.assertIn("UNANSWERED #1 comment 21", out)
+        self.assertNotIn("comment 20", out)
+        self.assertNotIn("comment 22", out)
+        self.assertIn("bot comments skipped: 1", out)
+
+        comments.append(note(23, "2026-01-04T00:00:00Z", "Loop: fixed in 1234abc for 21", login="gracecraft-ro"))
+        code, out = self.check([APPROVAL], comments)
+        self.assertEqual(code, 0)
+        self.assertNotIn("UNANSWERED", out)
+
+    def test_blank_approval_clears_the_baseline(self):
+        blank = dict(APPROVAL, id=2, submitted_at="2026-01-02T05:00:00Z", body="")
+        code, out = self.check([APPROVAL, blank], [note(21, "2026-01-03T00:00:00Z", "please also fix X")])
+        self.assertEqual(code, 0)
+        self.assertNotIn("UNANSWERED", out)
 
 
 if __name__ == "__main__":

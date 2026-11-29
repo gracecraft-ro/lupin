@@ -41,4 +41,4 @@ Work in a scratch worktree. Use the repository's own commands for the checks:
 Final message: the new head SHA, the files you resolved and how, the check
 counts, the mergeable state, what you did not verify, and whether the PR had an
 approval before your push. A sync is a push, so the PR needs a new review.
-Post no review and no comment.
+Post no review and no comment. Every comment you do post starts with `Loop:`.

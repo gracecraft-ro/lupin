@@ -1,10 +1,16 @@
 #!/usr/bin/env python3
-"""List owner text on open pull requests that no later `Loop:` comment cites.
+"""List asks that no later `Loop:` comment cites.
 
-Owner text is a comment, review, or inline comment by the owner login whose body
-does not start with `Loop:` or `Round N.` and is not empty. Any review state
-counts, `COMMENTED` too. The head commit time is not used: a sync merge must not
-hide an ask. An ask is answered when a later `Loop:` comment contains its id.
+An ask is a comment, review, or inline comment that is not empty and does not
+start with `Loop:`. It is an ask when either:
+- the owner login (`--owner`) wrote it, and it is not machine-written, or
+- anyone wrote it after the PR's latest approval.
+
+Bot comments (GitHub user type `Bot`, for example linear-linkback) are skipped
+and counted. The latest approval counts only when it is APPROVED with a
+non-blank body. A later changes request or blank-body approval clears it.
+The head commit time is not used: a sync merge must not hide an ask. An ask is
+answered when a later `Loop:` comment contains its id.
 
 Usage:
   owner-asks.py --repo OWNER/REPO --owner LOGIN [--token-file FILE]
@@ -102,6 +108,32 @@ def is_machine(body):
     return bool(machine)
 
 
+def latest_approval(reviews):
+    """Submit time of the approval that counts, or None.
+
+    The latest formal review (APPROVED or CHANGES_REQUESTED) must be an approval
+    with a non-blank body. A blank-body approval or a changes request clears it.
+    """
+    formal = sorted(
+        (r for r in reviews if r["state"] in ("APPROVED", "CHANGES_REQUESTED")),
+        key=lambda r: r["submitted_at"] or "",
+    )
+    if not formal or formal[-1]["state"] != "APPROVED" or not (formal[-1]["body"] or "").strip():
+        return None
+    return formal[-1]["submitted_at"]
+
+
+def ask_reason(login, when, body, owner, approved_at):
+    """Why a comment needs a reply, or None. Text that starts with `Loop:` never does."""
+    if body.startswith("Loop:"):
+        return None
+    if login == owner and not is_machine(body):
+        return "owner"
+    if approved_at and when > approved_at:
+        return "after approval"
+    return None
+
+
 def main(argv):
     args = parse_args(argv)
     env = gh_env(args)
@@ -123,25 +155,33 @@ def main(argv):
         return 2
 
     bad = 0
+    bots = 0
     for pr in prs:
         n = pr["number"]
-        items = []
-        for r in paged(gh, f"repos/{repo}/pulls/{n}/reviews"):
-            items.append(("review", r["id"], r["submitted_at"] or "", r["body"] or "", r["user"]["login"]))
+        reviews = paged(gh, f"repos/{repo}/pulls/{n}/reviews")
+        items = [
+            ("review", r["id"], r["submitted_at"] or "", r["body"] or "", r["user"]["login"], r["user"]["type"] == "Bot")
+            for r in reviews
+        ]
         for c in paged(gh, f"repos/{repo}/issues/{n}/comments"):
-            items.append(("comment", c["id"], c["created_at"], c["body"] or "", c["user"]["login"]))
+            items.append(("comment", c["id"], c["created_at"], c["body"] or "", c["user"]["login"], c["user"]["type"] == "Bot"))
         for c in paged(gh, f"repos/{repo}/pulls/{n}/comments"):
-            items.append(("inline", c["id"], c["created_at"], c["body"] or "", c["user"]["login"]))
-        loops = [(t, b) for (_, _, t, b, _) in items if b.startswith("Loop:")]
-        for kind, i, t, b, u in sorted(items, key=lambda item: item[2]):
-            if u != owner or not b.strip() or is_machine(b):
+            items.append(("inline", c["id"], c["created_at"], c["body"] or "", c["user"]["login"], c["user"]["type"] == "Bot"))
+        approved_at = latest_approval(reviews)
+        loops = [(t, b) for (_, _, t, b, _, _) in items if b.startswith("Loop:")]
+        for kind, i, t, b, u, bot in sorted(items, key=lambda item: item[2]):
+            if bot:
+                bots += 1
+                continue
+            reason = ask_reason(u, t, b, owner, approved_at) if b.strip() else None
+            if reason is None:
                 continue
             # "see my latest comment" style reviews are still asks, so list them.
-            cited = any(loop_time > t and str(i) in loop_body for loop_time, loop_body in loops)
+            cited = any(loop_time > t and re.search(rf"(?<!\d){i}(?!\d)", loop_body) for loop_time, loop_body in loops)
             if not cited:
                 bad += 1
-                print(f"UNANSWERED #{n} {kind} {i} {t[:16]}Z :: {b.strip()[:110]!r}")
-    print(f"unanswered owner asks in {repo}: {bad}")
+                print(f"UNANSWERED #{n} {kind} {i} {t[:16]}Z by={u} ({reason}) :: {b.strip()[:110]!r}")
+    print(f"unanswered asks in {repo}: {bad} (bot comments skipped: {bots})")
     return 1 if bad else 0
 
 

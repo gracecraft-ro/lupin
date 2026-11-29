@@ -57,11 +57,19 @@ Every PR body has one `User impact:` line. It says what a user now sees or does
 differently, with a number when one is relevant. A PR with no user-visible
 change says why. Say this in every worker brief.
 
-## Owner asks come first
+## Asks come first
 
-An owner ask is a comment, review, or inline comment by the owner that no later
-`Loop:` comment cites. A sync merge does not answer an ask: an ask stays open
-until a commit answers it.
+An ask is a comment, review, or inline comment that does not start with `Loop:`
+and is either:
+
+- by the owner login, and not machine-written; or
+- posted after the PR's latest approval, by anyone.
+
+Bot comments (for example linear-linkback) are not asks. The checker skips them.
+
+An ask is answered when a later `Loop:` comment cites its id. A fix names the
+commit that answers it. A reply that changes no code says why. A sync merge does
+not answer an ask. A PR with an open ask is not ready for production.
 
 Run the checker each cycle:
 
@@ -70,10 +78,9 @@ python3 <checkout>/skills/delegation-loop/scripts/owner-asks.py \
   --repo OWNER/REPO --owner LOGIN
 ```
 
-It prints one `UNANSWERED` line per ask and exits 1. Dispatch a fixer for each
-line in the same cycle. The fix posts one `Loop:` comment that cites the owner
-comment id and names the commit that answers it. A reply with no commit does not
-count. Report each open ask in the hourly report.
+It prints one `UNANSWERED` line per open ask and exits 1. The orchestrator reads
+each one, then dispatches a fixer in the same cycle or posts the `Loop:` reply
+that records why not. Report each open ask in the hourly report.
 
 ## Pull requests come first
 
@@ -117,17 +124,20 @@ A PR is ready for production when all three are true:
   every later change is trivial and unrelated to the reviewed code, such as a
   docs push, or a merge of `main` with no conflict that changes no PR file. An
   approval with a blank body does not count, and it clears an earlier approval.
+- The PR has no open ask (see "Asks come first").
 - The repo's full gate, as its `AGENTS.md` defines it, passes at that SHA.
 
 It does not need to contain the current `main`. Skip a PR when the latest
-`Loop:` comment says it is blocked at this head SHA and no owner comment came
-after it. For each other PR, do the first step that applies:
+`Loop:` comment says it is blocked at this head SHA and no ask came after it. For
+each other PR, do the first step that applies:
 
 1. The PR is ready for production. Take no action.
-2. GitHub reports `CONFLICTING`: dispatch a sync worker.
-3. The current head has findings or a failed gate: dispatch `/code-review`
+2. The PR has an open ask. Read it, then act on it or record why not (see
+   "Asks come first").
+3. GitHub reports `CONFLICTING`: dispatch a sync worker.
+4. The current head has findings or a failed gate: dispatch `/code-review`
    with the findings and gate output.
-4. The current head has no review: dispatch `/code-review`.
+5. The current head has no review: dispatch `/code-review`.
 5. A gate is running: wait for its result.
 
 ### Fix worker models
@@ -590,7 +600,8 @@ gh api --paginate repos/OWNER/REPO/pulls/<number>/comments
 
 Treat comments with `author_association` `OWNER` or `MEMBER` and no `Loop:`
 prefix as owner comments. An owner comment that names a problem is a finding. A
-PR comment is not an approval.
+PR comment is not an approval. Any other comment after the approval is an ask
+too (see "Asks come first").
 
 A review with findings is not final. The reviewer runs the fix cycle as
 `/code-review` says. Use "Fix worker models" for routing, stall, and no-push
@@ -783,7 +794,7 @@ nonzero on a failure.
 
 | Script | Job |
 | --- | --- |
-| `$SKILL/scripts/owner-asks.py --repo OWNER/REPO --owner LOGIN` | List owner comments that no `Loop:` comment cites. Exit 1 when one is open. |
+| `$SKILL/scripts/owner-asks.py --repo OWNER/REPO --owner LOGIN` | List asks that no `Loop:` comment cites: owner comments, and comments after the latest approval. Exit 1 when one is open. |
 | `$SKILL/scripts/quota-check.sh` | Print SPEND, HOLD, STOP, PACE, and MEM lines. |
 | `$SKILL/scripts/spend-log.sh` | Append one quota sample and print the burn per hour. |
 | `$SKILL/scripts/pr-watch.sh --repo OWNER/REPO` | Print a line when a head or its newest review changes. |

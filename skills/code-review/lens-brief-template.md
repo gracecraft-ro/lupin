@@ -22,7 +22,7 @@ skill:
 ```
 
 A FAIL line is a BLOCKING finding. The pictures must be in a comment on the PR,
-not on the linked issue.
+not on the linked issue. Every comment you post starts with `Loop:`.
 
 Work in a scratch worktree, checked out at the PR head. Use the dependency
 directory that the other worktrees share. Link it, and remove only the link at
