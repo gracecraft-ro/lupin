@@ -386,6 +386,13 @@ include "OpenCode Go API key expired" and "no OpenCode Go API key available".
 `lupin quota` shows the note in plain output and `--json`. It does not publish
 a provider that has only notes.
 
+`lupin quota` gives the reason for each blocked account. Plain output prints
+`blocked by:` lines under the provider line. `--json` gives the same reasons in
+`block_reasons`. Lupin sets every block with its own rules. The provider does
+not send a reason. The rules are: a 7-day window is over its pace target, or has
+no reset time; a 5-hour window is at 100%, or at 95% or more with over 3 hours
+to reset; or the account has no 7-day row.
+
 A provider can have more than one login. `omp usage` reports each login.
 When there are several logins, Lupin adds an account label. The label is the
 plan name (`free`, `plus`). If two logins share a plan, the label also has a

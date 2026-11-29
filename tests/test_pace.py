@@ -340,6 +340,58 @@ class AccountTests(unittest.TestCase):
         self.assertFalse(pace.lean_in(rows, "openai", 0))
 
 
+class BlockReasonTests(unittest.TestCase):
+    """`block_reasons()` gives the rule that blocks, with its numbers."""
+
+    def test_weekly_pace_reason_gives_used_target_and_elapsed_time(self):
+        rows = [_row("claude", 1, 7 * DAY_MS - HOUR_MS, QuotaDuration.WEEKLY)]
+        self.assertEqual(
+            pace.block_reasons(rows, "claude", 0),
+            ["7 days: 1.0% used, over the 0.5% pace target (0.04 days elapsed, 12.9%/day)"],
+        )
+
+    def test_reserve_reason_gives_used_and_hours_to_reset(self):
+        rows = [_row("openai", 96, 4 * HOUR_MS)]
+        self.assertEqual(
+            pace.block_reasons(rows, "openai", 0),
+            ["5 hours: 96.0% used, reset in 4.0 h (blocked until 3 h before reset)"],
+        )
+
+    def test_missing_weekly_row_gives_a_reason(self):
+        rows = [_row("claude", 10, 2 * HOUR_MS)]
+        self.assertEqual(
+            pace.block_reasons(rows, "claude", 0),
+            ["no 7 days window row, so the pace cannot be checked"],
+        )
+
+    def test_open_account_has_no_reason(self):
+        rows = [
+            _row("claude", 10, 2 * HOUR_MS),
+            _row("claude", 10, 3.5 * DAY_MS, QuotaDuration.WEEKLY),
+        ]
+        self.assertEqual(pace.block_reasons(rows, "claude", 0), [])
+
+    def test_a_reason_exists_exactly_when_the_account_is_blocked(self):
+        cases = [
+            [_row("claude", 1, 7 * DAY_MS - HOUR_MS, QuotaDuration.WEEKLY)],
+            [_row("claude", 10, 3.5 * DAY_MS, QuotaDuration.WEEKLY)],
+            [_row("claude", 91, 0, QuotaDuration.WEEKLY)],
+            [{"provider": "claude", "duration": QuotaDuration.WEEKLY, "used_pct": 1, "resets_at": None}],
+            [_row("claude", 10, 2 * HOUR_MS)],
+            [_row("openai", 100, 2 * HOUR_MS)],
+            [_row("openai", 96, 4 * HOUR_MS)],
+            [_row("openai", 96, HOUR_MS)],
+            [{"provider": "claude", "note": "quota unavailable"}],
+        ]
+        for rows in cases:
+            with self.subTest(rows=rows):
+                provider = rows[0]["provider"]
+                self.assertEqual(
+                    bool(pace.block_reasons(rows, provider, 0)),
+                    pace.blocked(rows, provider, 0),
+                )
+
+
 class HeadroomTests(unittest.TestCase):
     def test_one_account_uses_its_most_used_window(self):
         rows = [
