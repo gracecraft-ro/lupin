@@ -746,9 +746,7 @@ def _server_running(session: str) -> bool:
 
 def _workspaces(session: str) -> list[dict]:
     result = _herdr_json(session, "workspace", "list")
-    if not isinstance(result.get("workspaces"), list):
-        raise HerdrError("Herdr workspace list has no workspaces")
-    rows = [row for row in result["workspaces"] if isinstance(row, dict)]
+    rows = [row for row in result.get("workspaces", []) if isinstance(row, dict)]
     if any("root_pane" not in row for row in rows):
         # Some Herdr versions list workspaces without their root pane.
         panes = [
@@ -764,9 +762,8 @@ def _workspaces(session: str) -> list[dict]:
 
 
 def _agents(session: str) -> list[dict]:
-    rows = _herdr_json(session, "agent", "list").get("agents")
-    if not isinstance(rows, list):
-        raise HerdrError("Herdr agent list has no agents")
+    result = _herdr_json(session, "agent", "list")
+    rows = result.get("agents", [])
     return [row for row in rows if isinstance(row, dict)]
 
 
@@ -1584,23 +1581,47 @@ def _stop_failed_worker(repo: str) -> str:
     return ""
 
 
+def _herdr_list(session: str, *args: str, key: str) -> list[dict]:
+    """Return a Herdr list. Raise HerdrError when the reply has no such list."""
+    rows = _herdr_json(session, *args).get(key)
+    if not isinstance(rows, list):
+        raise HerdrError(f"Herdr {' '.join(args)} reply has no {key} list")
+    return [row for row in rows if isinstance(row, dict)]
+
+
+def _may_belong_to_loop(agent: dict, repo: str) -> bool:
+    """Return True unless the agent is clearly not this repo's loop.
+
+    A loop agent runs in its run worktree. An agent with no cwd and a lupin
+    name may be this loop, so it counts.
+    """
+    cwd = agent.get("cwd")
+    if isinstance(cwd, str):
+        return Path(cwd).is_relative_to(STATE_DIR / "worktrees" / repo)
+    name = agent.get("name")
+    return isinstance(name, str) and name.startswith("lupin-")
+
+
 def _clear_stuck_worker(repo: str) -> str:
     """Stop an active worker unit whose Herdr workspace is gone. Return "" when stopped.
 
     Otherwise return the reason it stays, and the command to run. Stop only when
-    the saved state is `running` with no open quota handoff, Herdr answers, and
-    Herdr lists no workspace or agent for the saved workspace.
+    the saved state is `running`, or `needs_attention` with reason
+    `workspace_missing`, and no quota handoff is open. Herdr must answer, and
+    list no agent that may belong to the loop, and no workspace for it.
     """
     metadata = _read_metadata(repo) or {}
     session = metadata.get("session") or session_name(repo)
     workspace_id = metadata.get("workspace_id")
     force = f"lupin stop {repo} --force"
     handoff = metadata.get("quota_handoff")
-    if metadata.get("state") != "running" or (
+    state = metadata.get("state")
+    missing = state == "needs_attention" and metadata.get("reason") == "workspace_missing"
+    if (state != "running" and not missing) or (
         isinstance(handoff, dict) and handoff.get("state") != "completed"
     ):
         return (
-            f"Lupin state is {metadata.get('state')} ({metadata.get('reason') or 'no reason'}), "
+            f"Lupin state is {state} ({metadata.get('reason') or 'no reason'}), "
             f"so the monitor may still be working. Read it with: lupin loops {repo}. "
             f"To stop it: lupin stop {repo}"
         )
@@ -1608,8 +1629,8 @@ def _clear_stuck_worker(repo: str) -> str:
         return f"No Herdr workspace is saved for {repo}, so its pane cannot be checked. Run: {force}"
     try:
         server = _herdr_json(session, "status", "server", "--json")
-        workspaces = _workspaces(session)
-        agents = _agents(session)
+        workspaces = _herdr_list(session, "workspace", "list", key="workspaces")
+        agents = _herdr_list(session, "agent", "list", key="agents")
     except LoopError as exc:
         return (
             f"Herdr did not answer ({exc}), so the worker was not stopped. "
@@ -1622,13 +1643,17 @@ def _clear_stuck_worker(repo: str) -> str:
         )
     if any(row.get("workspace_id") == workspace_id for row in agents):
         return f"Herdr still lists an agent in workspace {workspace_id}. Run: lupin stop {repo}"
+    if any(_may_belong_to_loop(row, repo) for row in agents):
+        return f"Herdr still lists an agent that may belong to {repo}. Run: lupin stop {repo}"
     if any(_workspace_id(row) == workspace_id for row in workspaces):
         return f"Herdr still lists workspace {workspace_id} with no agent. Run: {force}"
     stop_note = _stop_failed_worker(repo)
     if stop_note:
         return f"Herdr lists no workspace for {repo}, but its worker did not stop{stop_note}. Run: {force}"
     _log_event(repo, metadata, "stuck_worker_cleared", workspace_id=workspace_id)
-    metadata.update(workspace_id=None, pane_id=None, stopped_at=_now())
+    metadata.update(
+        workspace_id=None, pane_id=None, stopped_at=_now(), reason="stuck_worker_cleared",
+    )
     _set_loop_state(repo, metadata, "stopped", reason="stuck_worker_cleared")
     return ""
 
@@ -2763,11 +2788,22 @@ def stop_loop(repo: str, *, force: bool = False, grace: float = HANDOFF_GRACE_S)
         if not metadata:
             raise LoopError(f"no Lupin loop state for {repo}")
         _log_event(repo, metadata, "stop_requested", forced=force)
-        session = _start_server_for_read(repo, metadata)
-        workspace = _find_workspace(session, metadata)
         report = None
         handoff_note = ""
+        herdr_note = ""
         handoff_outcome = "no_workspace"
+        try:
+            session = _start_server_for_read(repo, metadata)
+            workspace = _find_workspace(session, metadata)
+        except LoopError as exc:
+            if not force:
+                raise
+            # Force still stops the unit. The Herdr workspace is left open.
+            session = metadata.get("session") or session_name(repo)
+            workspace = None
+            handoff_outcome = "herdr_unreadable"
+            herdr_note = f"; Herdr could not be read ({exc}), so its workspace was not closed"
+            _log_event(repo, metadata, "herdr_unreadable", message=str(exc))
         if workspace is not None:
             if force:
                 handoff_outcome = "skipped"
@@ -2835,6 +2871,7 @@ def stop_loop(repo: str, *, force: bool = False, grace: float = HANDOFF_GRACE_S)
             f"stopped {repo}"
             + (f"; report saved to {report}" if report else "")
             + handoff_note
+            + herdr_note
             + worktree_note
         )
     finally:
@@ -3037,6 +3074,9 @@ def loop_state(repo: str) -> dict:
         saved_state = metadata.get("state")
         if saved_state in {"running", "needs_attention"}:
             state = "needs_attention"
+            if saved_state == "running":
+                # Keep a standby's own reason. Only a running loop gets this one.
+                metadata["reason"] = "workspace_missing"
             _set_loop_state(repo, metadata, state, reason="workspace_missing")
         else:
             state = saved_state if saved_state == "starting" else "unknown"
