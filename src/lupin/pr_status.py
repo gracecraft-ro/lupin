@@ -1,6 +1,7 @@
 """`lupin pr-status` -- one read-only view of every open pull request.
 
-The whole queue comes from one `gh pr list` call. The command never makes one
+The whole queue comes from one `gh pr list` call, repeated only while GitHub
+reports `mergeable` as UNKNOWN (see `settle_merge`). The command never makes one
 `gh pr view` call per pull request. The issue asks for one view without
 repeated `gh` calls. `review-route --prefetch` is the opposite case: it
 fetches one item that the caller names. A queue view would have to prefetch
@@ -23,6 +24,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from datetime import datetime, timezone
 
 import redis
@@ -35,6 +37,9 @@ PR_FIELDS = (
     "number,title,body,updatedAt,isDraft,headRefName,headRefOid,mergeable,"
     "reviewDecision,reviews,comments,statusCheckRollup,reviewRequests"
 )
+
+# The fields `supervise` reads for each open pull request.
+SUPERVISE_FIELDS = "number,isDraft,mergeable"
 
 # Same redaction as roadmap.py's _run_json: a `gh` error can echo a token
 # back (for example, in a URL) if auth is misconfigured.
@@ -60,6 +65,13 @@ INFORMAL_RE = re.compile(
 )
 
 PREVIEW_CHARS = 160
+
+# Tries for a `gh pr list` whose `mergeable` values are UNKNOWN.
+MERGE_TRIES = 3
+MERGE_WAIT_SECONDS = 5
+
+# Each row shows its newest COMMENT_CAP comments that are not `Loop:` lines.
+COMMENT_CAP = 5
 
 
 def _redact(text: str) -> str:
@@ -108,21 +120,44 @@ def _resolve_repo():
     return repo, None
 
 
+def settle_merge(fetch):
+    """Call `fetch()` again while a pull request reports `mergeable` UNKNOWN.
+
+    `fetch` returns `(prs, error)`. GitHub works out `mergeable` in the
+    background, so UNKNOWN is often short-lived. Make at most MERGE_TRIES
+    calls, MERGE_WAIT_SECONDS apart. A PR that is still UNKNOWN after the
+    last call stays UNKNOWN.
+    """
+    prs, error = fetch()
+    for _ in range(MERGE_TRIES - 1):
+        unknown = any(
+            isinstance(pr, dict) and pr.get("mergeable") == "UNKNOWN"
+            for pr in prs or []
+        )
+        if error or not unknown:
+            break
+        time.sleep(MERGE_WAIT_SECONDS)
+        prs, error = fetch()
+    return prs, error
+
+
 def fetch_open_prs(repo: str):
-    """Fetch every open pull request with one `gh pr list` call."""
-    return _run_gh_json(
-        [
-            "pr",
-            "list",
-            "--repo",
-            repo,
-            "--state",
-            "open",
-            "--limit",
-            "100",
-            "--json",
-            PR_FIELDS,
-        ]
+    """Fetch every open pull request with one `gh pr list` call, retried while mergeable is UNKNOWN."""
+    return settle_merge(
+        lambda: _run_gh_json(
+            [
+                "pr",
+                "list",
+                "--repo",
+                repo,
+                "--state",
+                "open",
+                "--limit",
+                "100",
+                "--json",
+                PR_FIELDS,
+            ]
+        )
     )
 
 
@@ -323,16 +358,43 @@ def _informal_approvals(pr: dict) -> list[dict]:
     return found
 
 
-def _latest_comment(pr: dict, *, full: bool) -> dict | None:
-    comments = [c for c in pr.get("comments") or [] if isinstance(c, dict)]
-    if not comments:
-        return None
-    latest = max(comments, key=lambda comment: _when(comment.get("createdAt")))
-    return {
-        "login": _login(latest.get("author")),
-        "created_at": _when(latest.get("createdAt")),
-        "body": _preview(latest.get("body"), full=full),
-    }
+def _shown_comments(pr: dict, *, full: bool) -> tuple[list[dict], int]:
+    """Return `(newest comments, count cut)`, oldest first. `Loop:` lines are skipped."""
+    comments = [
+        comment
+        for comment in pr.get("comments") or []
+        if isinstance(comment, dict)
+        and not str(comment.get("body") or "").lstrip().startswith("Loop:")
+    ]
+    comments.sort(key=lambda comment: _when(comment.get("createdAt")))
+    kept = comments[-COMMENT_CAP:]
+    shown = [
+        {
+            "login": _login(comment.get("author")),
+            "created_at": _when(comment.get("createdAt")),
+            "body": _preview(comment.get("body"), full=full),
+        }
+        for comment in kept
+    ]
+    return shown, len(comments) - len(kept)
+
+
+def conflicting_numbers(prs: list) -> list:
+    """Numbers of the pull requests that GitHub reports as conflicting."""
+    return [
+        pr.get("number")
+        for pr in prs
+        if isinstance(pr, dict) and pr.get("mergeable") == "CONFLICTING"
+    ]
+
+
+def conflict_text(numbers: list[int] | None) -> str:
+    """`conflicts: N (#a, #b)`, or `conflicts: unknown` when `numbers` is None."""
+    if numbers is None:
+        return "conflicts: unknown"
+    if not numbers:
+        return "conflicts: 0"
+    return f"conflicts: {len(numbers)} (" + ", ".join(f"#{n}" for n in numbers) + ")"
 
 
 def _review_requests(pr: dict) -> list[str]:
@@ -365,6 +427,7 @@ def analyze(pr: dict, repo: str, claim_map: dict | None = None, *, full: bool = 
         claim = (claim_map.get(f"{repo}#{linked_issue}") or {}).get("session")
     claim = claim or own_claim or "-"
     approval_at_head, approval = _approval(pr)
+    comments, comments_cut = _shown_comments(pr, full=full)
     return {
         "number": number,
         "title": pr.get("title") or "",
@@ -377,8 +440,9 @@ def analyze(pr: dict, repo: str, claim_map: dict | None = None, *, full: bool = 
         "approval_at_head": approval_at_head,
         "latest_reviews": _latest_reviews(pr.get("reviews"), full=full),
         "informal_approvals": _informal_approvals(pr),
-        "comments_count": len(pr.get("comments") or []),
-        "latest_comment": _latest_comment(pr, full=full),
+        "comments_count": len(comments) + comments_cut,
+        "comments": comments,
+        "comments_cut": comments_cut,
         "description": _preview(pr.get("body"), full=full),
         "claim": claim,
         "linked_issue": linked_issue,
@@ -400,8 +464,9 @@ def _render_details(row: dict) -> list[str]:
         lines.append(f"   desc: {row['description']}")
     if row["latest_reviews"]:
         lines.append("   reviews: " + "; ".join(_review_text(r) for r in row["latest_reviews"]))
-    comment = row["latest_comment"]
-    if comment:
+    if row["comments_cut"]:
+        lines.append(f"   comments: {row['comments_cut']} older cut")
+    for comment in row["comments"]:
         lines.append(
             f"   comment: {comment['login']} {comment['created_at']}: {comment['body']}"
         )
@@ -410,8 +475,15 @@ def _render_details(row: dict) -> list[str]:
     return lines
 
 
+def _conflict_numbers(rows: list[dict]) -> list[int]:
+    return [row["number"] for row in rows if row["merge"] == "conflict"]
+
+
 def render_text(rows: list[dict], warnings: list[str]) -> str:
-    lines = ["PR  merge  checks  review  approval  claim  comments  title"]
+    lines = [
+        conflict_text(_conflict_numbers(rows)),
+        "PR  merge  checks  review  approval  claim  comments  title",
+    ]
     for row in rows:
         lines.append(
             f"#{row['number']}  merge={row['merge']}  checks={row['checks']}  "
@@ -504,7 +576,8 @@ def main(argv: list[str] | None = None) -> int:
             row["claim"] = "unknown"
 
     if args.json:
-        print(json.dumps({"repo": repo, "prs": rows, "warnings": warnings}))
+        conflicts = _conflict_numbers(rows)
+        print(json.dumps({"repo": repo, "prs": rows, "conflicts": conflicts, "warnings": warnings}))
         return 0
 
     print(render_text(rows, warnings))

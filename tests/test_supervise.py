@@ -48,7 +48,7 @@ class Fakes:
             read_pane=lambda loop: self.pane,
             read_handoff=lambda loop: self.handoff,
             repo_name=lambda repo: f"acme/{supervise.loop_runtime.base_repo(repo)}",
-            work_left=lambda full_name, repo: (self.work, []),
+            work_left=lambda full_name, repo: (self.work, [], []),
             recent_events=lambda full_name: self.events,
             send_nudge=lambda loop, text: self.nudges.append((loop["repo"], text)),
             lock_loop=self.lock,
@@ -369,7 +369,7 @@ def test_open_pull_request_is_work_left(tmp_path, monkeypatch):
     work_left = _real_work_left(
         monkeypatch, prs=([{"number": 5, "isDraft": False}, {"number": 6, "isDraft": True}], None)
     )
-    assert work_left("acme/widgets", "widgets") == (1, [])
+    assert work_left("acme/widgets", "widgets") == (1, [], [])
     fakes = Fakes(tmp_path, [_loop(state="idle")])
     sleeps = []
 
@@ -385,9 +385,47 @@ def test_open_pull_request_is_work_left(tmp_path, monkeypatch):
     assert fakes.nudges[0][0] == "widgets"
 
 
+def test_conflicting_pull_request_is_listed(monkeypatch):
+    work_left = _real_work_left(
+        monkeypatch,
+        prs=([
+            {"number": 5, "isDraft": False, "mergeable": "MERGEABLE"},
+            {"number": 7, "isDraft": False, "mergeable": "CONFLICTING"},
+            {"number": 8, "isDraft": True, "mergeable": "CONFLICTING"},
+        ], None),
+    )
+    assert work_left("acme/widgets", "widgets") == (2, [], [7, 8])
+
+
 def test_unreadable_pull_requests_make_work_unknown(monkeypatch):
     work_left = _real_work_left(monkeypatch, prs=(None, "no cached GitHub data yet"), ready=4)
-    assert work_left("acme/widgets", "widgets") == (None, ["pull requests: unreadable"])
+    assert work_left("acme/widgets", "widgets") == (None, ["pull requests: unreadable"], None)
+
+
+def test_summary_names_the_conflicting_pull_requests(tmp_path):
+    fakes = Fakes(tmp_path, [_loop(state="idle")])
+    supervise.run_pass(**fakes.kwargs(work_left=lambda full_name, repo: (1, [], [430])))
+
+    assert fakes.ledger[0][1]["summary"] == "1 loop(s) checked; work left: 1; conflicts: 1 (#430)"
+
+
+def test_cache_miss_fetches_again_while_mergeable_is_unknown(monkeypatch):
+    replies = iter([
+        ([{"number": 9, "isDraft": False, "mergeable": "UNKNOWN"}], None),
+        ([{"number": 9, "isDraft": False, "mergeable": "CONFLICTING"}], None),
+    ])
+    sleeps = []
+    monkeypatch.setattr(supervise.roadmap, "_repo_identity", lambda path: ("acme", "widgets", None))
+    monkeypatch.setattr(supervise.roadmap, "_run_json", lambda argv, cwd: next(replies))
+    monkeypatch.setattr(supervise.pr_status.time, "sleep", sleeps.append)
+    monkeypatch.setattr(
+        supervise.gh_cache, "cached_gh_json", lambda owner, name, key, fetch, **kw: fetch()
+    )
+
+    assert supervise._open_prs({}, "widgets") == [
+        {"number": 9, "isDraft": False, "mergeable": "CONFLICTING"}
+    ]
+    assert sleeps == [5]
 
 
 def test_claim_permission_refusal_counts_as_unclaimed_with_a_note(monkeypatch):
@@ -406,7 +444,7 @@ def test_claim_permission_refusal_counts_as_unclaimed_with_a_note(monkeypatch):
         return {"repos": {repos[0]: [{"status": "ready"}]}, "warnings": ["claim data is unavailable"]}
 
     monkeypatch.setattr(supervise.roadmap_cli, "build_roadmap", build)
-    assert supervise._work_left({}, "acme/widgets", "widgets") == (1, ["claims: unreadable"])
+    assert supervise._work_left({}, "acme/widgets", "widgets") == (1, ["claims: unreadable"], [])
 
 
 def test_refused_redis_login_is_not_hidden(monkeypatch):
@@ -431,7 +469,7 @@ def test_other_claim_errors_make_work_unknown(monkeypatch):
         supervise.roadmap_cli, "build_roadmap",
         lambda repos, claims_lookup, **kw: claims_lookup(["acme/widgets"]),
     )
-    assert supervise._work_left({}, "acme/widgets", "widgets") == (None, [])
+    assert supervise._work_left({}, "acme/widgets", "widgets") == (None, [], None)
 
 
 
@@ -567,6 +605,7 @@ _ALLOWED_ATTRS = {
     "roadmap": {"_repo_identity", "_run_json"},
     "roadmap_cli": {"build_roadmap"},
     "gh_cache": {"cached_gh_json"},
+    "pr_status": {"settle_merge", "conflict_text", "conflicting_numbers", "SUPERVISE_FIELDS"},
     "claims": {"claims_for"},
     "ledger": {"read_events", "append_event"},
     "redis": {"exceptions"},

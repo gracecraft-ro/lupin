@@ -54,6 +54,43 @@ class MergeTests(unittest.TestCase):
         )
 
 
+class MergeRetryTests(unittest.TestCase):
+    def _run(self, *replies):
+        """Feed `gh` replies in order. Return (result, gh calls, sleeps)."""
+        calls, sleeps, queue = [], [], list(replies)
+
+        def run_gh_json(argv, timeout=60):
+            calls.append(argv)
+            return queue.pop(0)
+
+        with mock.patch.object(pr_status, "_run_gh_json", side_effect=run_gh_json), \
+             mock.patch.object(pr_status.time, "sleep", side_effect=sleeps.append):
+            result = pr_status.fetch_open_prs("o/r")
+        return result, len(calls), sleeps
+
+    def test_unknown_is_fetched_again_until_github_answers(self):
+        (prs, error), calls, sleeps = self._run(
+            ([_pr(mergeable="UNKNOWN")], None), ([_pr(mergeable="CONFLICTING")], None)
+        )
+        self.assertIsNone(error)
+        self.assertEqual(prs[0]["mergeable"], "CONFLICTING")
+        self.assertEqual(calls, 2)
+        self.assertEqual(sleeps, [5])
+
+    def test_unknown_gives_up_after_three_tries(self):
+        pending = ([_pr(mergeable="UNKNOWN")], None)
+        (prs, error), calls, sleeps = self._run(pending, pending, pending)
+        self.assertEqual(prs[0]["mergeable"], "UNKNOWN")
+        self.assertEqual(calls, 3)
+        self.assertEqual(sleeps, [5, 5])
+
+    def test_gh_error_is_not_retried(self):
+        (prs, error), calls, sleeps = self._run((None, "gh failed"))
+        self.assertEqual(error, "gh failed")
+        self.assertEqual(calls, 1)
+        self.assertEqual(sleeps, [])
+
+
 class ChecksTests(unittest.TestCase):
     def _checks(self, rollup):
         return pr_status.analyze(_pr(statusCheckRollup=rollup), "o/r")["checks"]
@@ -477,25 +514,38 @@ class PreviewTests(unittest.TestCase):
         self.assertEqual(row["description"], " ".join(self.LONG.split()))
         self.assertNotIn("…", row["description"])
 
-    def test_latest_comment_preview_is_truncated(self):
+    def test_comment_preview_is_truncated(self):
         pr = _pr(
             comments=[
                 {"author": {"login": "alice"}, "createdAt": "2026-01-01T00:00:00Z", "body": self.LONG}
             ]
         )
         row = pr_status.analyze(pr, "o/r")
-        self.assertLessEqual(len(row["latest_comment"]["body"]), 160)
-        self.assertEqual(row["latest_comment"]["login"], "alice")
+        self.assertLessEqual(len(row["comments"][0]["body"]), 160)
+        self.assertEqual(row["comments"][0]["login"], "alice")
 
-    def test_latest_comment_uses_newest_time(self):
+    def test_loop_comments_are_not_counted_or_shown(self):
         pr = _pr(
             comments=[
-                {"author": {"login": "old"}, "createdAt": "2026-01-01T00:00:00Z", "body": "old"},
-                {"author": {"login": "new"}, "createdAt": "2026-01-02T00:00:00Z", "body": "new"},
+                {"author": {"login": "bot"}, "createdAt": "2026-01-01T00:00:00Z", "body": "Loop: Review requested."},
+                {"author": {"login": "bob"}, "createdAt": "2026-01-02T00:00:00Z", "body": "Real comment."},
             ]
         )
         row = pr_status.analyze(pr, "o/r")
-        self.assertEqual(row["latest_comment"]["login"], "new")
+        self.assertEqual(row["comments_count"], 1)
+        self.assertEqual([c["login"] for c in row["comments"]], ["bob"])
+
+    def test_newest_comments_are_kept_oldest_first_and_the_rest_are_cut(self):
+        pr = _pr(
+            comments=[
+                {"author": {"login": "u"}, "createdAt": f"2026-01-0{day}T00:00:00Z", "body": str(day)}
+                for day in reversed(range(1, 8))
+            ]
+        )
+        row = pr_status.analyze(pr, "o/r")
+        self.assertEqual(row["comments_count"], 7)
+        self.assertEqual(row["comments_cut"], 2)
+        self.assertEqual([c["body"] for c in row["comments"]], ["3", "4", "5", "6", "7"])
 
     def _long_review(self):
         return {
@@ -559,6 +609,26 @@ class MainTests(unittest.TestCase):
         self.assertIn("   comment: bob 2026-01-02T00:00:00Z: Looks good.", text)
         self.assertIn("   reviewers: carol, Core", text)
 
+    def test_text_says_how_many_comments_were_cut(self):
+        pr = _pr(
+            comments=[
+                {"author": {"login": "u"}, "createdAt": f"2026-01-0{day}T00:00:00Z", "body": f"c{day}"}
+                for day in range(1, 7)
+            ]
+        )
+        _, text = self._run([], [pr])
+        self.assertIn("   comments: 1 older cut", text)
+        self.assertIn("   comment: u 2026-01-02T00:00:00Z: c2", text)
+        self.assertNotIn("c1", text)
+
+    def test_text_puts_the_conflicting_pull_requests_on_the_first_line(self):
+        _, text = self._run([], [_pr(number=7, mergeable="CONFLICTING"), _pr(number=8)])
+        self.assertEqual(text.splitlines()[0], "conflicts: 1 (#7)")
+
+    def test_text_says_zero_conflicts_when_none_conflict(self):
+        _, text = self._run([], [_pr()])
+        self.assertEqual(text.splitlines()[0], "conflicts: 0")
+
     def test_text_omits_detail_lines_without_data(self):
         code, text = self._run([], [_pr(body="")])
         self.assertEqual(code, 0)
@@ -613,10 +683,12 @@ class MainTests(unittest.TestCase):
             "claim",
             "comments_count",
             "description",
-            "latest_comment",
+            "comments",
+            "comments_cut",
             "linked_issue",
         ):
             self.assertIn(field, row)
+        self.assertEqual(payload["conflicts"], [])
 
     def test_connection_flags_are_passed_to_the_claim_read(self):
         with mock.patch.object(pr_status, "fetch_open_prs", return_value=([], None)), \

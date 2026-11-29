@@ -250,10 +250,15 @@ open PR that waits for the owner to merge it also counts. So `--every` does not
 end while a repo has one. If Redis refuses the claim read with a permission
 error, each issue counts as not claimed. The event says `claims: unreadable`. If
 a count cannot be read, work left is unknown. Then rules 2 and 4 do not apply.
-Also `--every` does not end. The PR count uses the shared `gh` cache key
+Also `--every` does not end. The PR list uses the shared `gh` cache key
 `open-prs`, which only `supervise` fills. If `LUPIN_GH_CANONICAL_FETCHER` names
 a machine that does not run `supervise`, the other machines cannot read the
-count.
+list.
+
+The pass summary also names the open PRs that conflict: `conflicts: N (#a,
+#b)`. It changes no verdict and sends no nudge. A cache miss asks `gh` again
+while `mergeable` is UNKNOWN: 3 tries in all, 5 seconds apart. A cache hit
+never asks again. A cached UNKNOWN stays up to 300 seconds.
 
 The nudge is a fixed text that starts with `Supervisor:`. Lupin sends it to the
 loop's pane ID with `herdr agent prompt`. A loop with no pane ID gets no nudge.
@@ -543,8 +548,9 @@ not add controls that the current code cannot support.
 - `src/lupin/_lease_runtime.py`: `hold` and lease renewal, for both backends.
 - `src/lupin/review_dispatch.py`: picks which lock a routed model needs.
 - `src/lupin/pr_status.py`: `pr-status`. One read-only view of every open PR,
-  from one `gh pr list` call. It shows merge, checks, review, approval, claim,
-  comments, description, and reviewers.
+  from one `gh pr list` call, repeated while `mergeable` is UNKNOWN (`settle_merge`).
+  It shows merge, checks, review, approval, claim, comments, description, and
+  reviewers. The first line names the conflicting PRs.
 - `src/lupin/free_gate.py`: routes, then reserves the fleet `bmo` Redis slot for
   a `bmo:` pick before the pick is final. An `omlx/` pick takes the `omlx` slot
   with no wait.
