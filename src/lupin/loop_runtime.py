@@ -1438,17 +1438,34 @@ def _keep_handoff(repo: str, worktree: Path) -> None:
 def _copy_kept_ledger(source: Path, target: Path) -> None:
     """Copy a loop-state file. A JSON array keeps only its last entries.
 
-    Any other content is copied unchanged: unreadable, not an array, or invalid JSON.
+    Any other content, or a failed trim, is copied unchanged.
     """
     try:
         entries = json.loads(source.read_text(encoding="utf-8"))
+        if isinstance(entries, list) and len(entries) > KEPT_LEDGER_MAX_ENTRIES:
+            _write_atomic(target, json.dumps(entries[-KEPT_LEDGER_MAX_ENTRIES:], indent=2) + "\n")
+            return
     except (OSError, ValueError, RecursionError):
-        entries = None
-    if not isinstance(entries, list) or len(entries) <= KEPT_LEDGER_MAX_ENTRIES:
-        shutil.copyfile(source, target)
-        return
-    kept = entries[-KEPT_LEDGER_MAX_ENTRIES:]
-    target.write_text(json.dumps(kept, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        pass
+    shutil.copyfile(source, target)
+
+
+def _write_atomic(path: Path, text: str) -> None:
+    """Write through a temp file in the same folder, so a crash never leaves a cut file.
+
+    The mode matches what shutil.copyfile gives: the umask default for a new
+    file, and the existing mode for a file that is replaced.
+    """
+    tmp = path.with_name(f".{path.name}.tmp")
+    try:
+        with tmp.open("w", encoding="utf-8") as fh:
+            fh.write(text)
+        if path.exists():
+            shutil.copymode(path, tmp)
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def _remove_worktree(repo: str, metadata: dict) -> tuple[bool, str]:

@@ -2243,6 +2243,114 @@ def test_stop_keeps_only_the_last_hundred_entries_of_a_ledger_array(
     assert not worktree.exists()
 
 
+def test_stop_finishes_when_the_kept_window_has_a_lone_surrogate(
+    monkeypatch, tmp_path: Path, make_checkout
+):
+    checkout, worktree, _ = _run_with_worktree(monkeypatch, tmp_path, make_checkout)
+    (checkout / ".git" / "info").mkdir(exist_ok=True)
+    (checkout / ".git" / "info" / "exclude").write_text(".loop/\n", encoding="utf-8")
+    (worktree / ".loop").mkdir()
+    entries = [{"summary": f"entry-{i:03d}"} for i in range(150)]
+    entries[-1] = {"summary": "\ud800"}
+    (worktree / ".loop" / "loop-state.json").write_text(json.dumps(entries), encoding="utf-8")
+
+    loop_runtime.stop_loop("widgets", force=True)
+
+    kept = loop_runtime.STATE_DIR / "handoffs" / "widgets.json"
+    assert json.loads(kept.read_text(encoding="utf-8")) == entries[-100:]
+    assert not worktree.exists()
+
+
+@pytest.mark.parametrize("text", ['{"entries": []}\n', "5", "[1, 2"])
+def test_kept_ledger_copy_keeps_non_array_and_invalid_json_unchanged(tmp_path: Path, text: str):
+    source = tmp_path / "source.json"
+    target = tmp_path / "target.json"
+    source.write_text(text, encoding="utf-8")
+
+    loop_runtime._copy_kept_ledger(source, target)
+
+    assert target.read_text(encoding="utf-8") == text
+
+
+def test_kept_ledger_copy_leaves_an_array_of_exactly_the_cap_unchanged(tmp_path: Path):
+    source = tmp_path / "source.json"
+    target = tmp_path / "target.json"
+    text = json.dumps([{"summary": f"entry-{i:03d}"} for i in range(100)])
+    source.write_text(text, encoding="utf-8")
+
+    loop_runtime._copy_kept_ledger(source, target)
+
+    assert target.read_text(encoding="utf-8") == text
+
+
+@pytest.mark.parametrize("depth", [50_000, 200_000])
+def test_kept_ledger_copy_falls_back_when_the_array_is_too_deep(tmp_path: Path, depth: int):
+    # At these depths the parse or the dump fails. Either way the file is copied.
+    source = tmp_path / "source.json"
+    target = tmp_path / "target.json"
+    text = "[" + ",".join(['{"summary": "x"}'] * 150) + ",[" + "[" * depth + "]" * depth + "]]"
+    source.write_text(text, encoding="utf-8")
+
+    loop_runtime._copy_kept_ledger(source, target)
+
+    assert target.read_text(encoding="utf-8") == text
+
+
+def test_kept_ledger_copy_falls_back_when_the_trim_raises(monkeypatch, tmp_path: Path):
+    source = tmp_path / "source.json"
+    target = tmp_path / "target.json"
+    text = json.dumps([{"summary": f"entry-{i:03d}"} for i in range(150)])
+    source.write_text(text, encoding="utf-8")
+
+    def too_deep(*args, **kwargs):
+        raise RecursionError("maximum recursion depth exceeded")
+
+    monkeypatch.setattr(loop_runtime.json, "dumps", too_deep)
+    loop_runtime._copy_kept_ledger(source, target)
+
+    assert target.read_text(encoding="utf-8") == text
+
+
+def test_kept_ledger_copy_removes_its_temp_file_when_the_replace_fails(
+    monkeypatch, tmp_path: Path
+):
+    source = tmp_path / "source.json"
+    target = tmp_path / "target.json"
+    text = json.dumps([{"summary": f"entry-{i:03d}"} for i in range(150)])
+    source.write_text(text, encoding="utf-8")
+
+    def replace_fails(src, dst):
+        raise OSError("replace failed")
+
+    monkeypatch.setattr(loop_runtime.os, "replace", replace_fails)
+    loop_runtime._copy_kept_ledger(source, target)
+
+    assert target.read_text(encoding="utf-8") == text
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["source.json", "target.json"]
+
+
+def test_kept_ledger_trim_keeps_the_file_mode_and_leaves_no_temp_file(tmp_path: Path):
+    source = tmp_path / "source.json"
+    entries = [{"summary": f"entry-{i:03d}"} for i in range(150)]
+    source.write_text(json.dumps(entries), encoding="utf-8")
+    reference = tmp_path / "reference.json"
+    shutil.copyfile(source, reference)
+    new = tmp_path / "new.json"
+    existing = tmp_path / "existing.json"
+    existing.write_text("old", encoding="utf-8")
+    existing.chmod(0o600)
+
+    loop_runtime._copy_kept_ledger(source, new)
+    loop_runtime._copy_kept_ledger(source, existing)
+
+    assert new.stat().st_mode == reference.stat().st_mode
+    assert existing.stat().st_mode & 0o777 == 0o600
+    assert json.loads(existing.read_text(encoding="utf-8")) == entries[-100:]
+    assert sorted(p.name for p in tmp_path.iterdir()) == [
+        "existing.json", "new.json", "reference.json", "source.json",
+    ]
+
+
 def test_next_prompt_names_the_kept_ledger_file_only_when_it_exists(monkeypatch, tmp_path: Path):
     monkeypatch.setattr(loop_runtime, "STATE_DIR", tmp_path)
     monkeypatch.setattr(loop_runtime, "CODE_DIR", tmp_path / "code")
