@@ -1581,6 +1581,41 @@ def _stop_failed_worker(repo: str) -> str:
     return ""
 
 
+def _clear_stuck_worker(repo: str) -> str:
+    """Stop an active worker unit whose Herdr workspace is gone. Return "" when stopped.
+
+    Otherwise return the reason it stays, and the command to run. Stop only when
+    Herdr answers and lists no workspace or agent for the saved workspace.
+    """
+    metadata = _read_metadata(repo) or {}
+    session = metadata.get("session") or session_name(repo)
+    workspace_id = metadata.get("workspace_id")
+    force = f"lupin stop {repo} --force"
+    if not workspace_id:
+        return f"No Herdr workspace is saved for {repo}, so its pane cannot be checked. Run: {force}"
+    try:
+        if not _server_running(session):
+            return (
+                f"Herdr server {session} is not running, so the pane cannot be checked. "
+                f"Start Herdr, then run: {force}"
+            )
+        workspaces = _workspaces(session)
+        agents = _agents(session)
+    except LoopError as exc:
+        return f"Herdr did not answer ({exc}). Fix Herdr, then run: {force}"
+    if any(row.get("workspace_id") == workspace_id for row in agents):
+        return f"Herdr still lists an agent in workspace {workspace_id}. Run: lupin stop {repo}"
+    if any(_workspace_id(row) == workspace_id for row in workspaces):
+        return f"Herdr still lists workspace {workspace_id} with no agent. Run: {force}"
+    stop_note = _stop_failed_worker(repo)
+    if stop_note:
+        return f"Herdr lists no workspace for {repo}, but its worker did not stop{stop_note}. Run: {force}"
+    _log_event(repo, metadata, "stuck_worker_cleared", workspace_id=workspace_id)
+    metadata.update(workspace_id=None, pane_id=None, stopped_at=_now())
+    _set_loop_state(repo, metadata, "stopped", reason="stuck_worker_cleared")
+    return ""
+
+
 def start_loop(
     repo: str,
     *,
@@ -1626,7 +1661,9 @@ def start_loop(
             timeout=3.0,
         )
         if rc == 0:
-            return False, f"skip {repo}: Lupin loop is already active"
+            blocked = _clear_stuck_worker(repo)
+            if blocked:
+                return False, f"skip {repo}: Lupin loop is already active. {blocked}"
         if _legacy_tmux_exists(repo):
             return False, (
                 f"skip {repo}: legacy tmux loop-{repo} is open; "

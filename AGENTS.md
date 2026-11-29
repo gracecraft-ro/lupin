@@ -304,6 +304,9 @@ The loops on a machine share the server's memory. A completed workspace stays
 open for review, and it blocks another run until you stop it. A Herdr state of
 `needs_attention` means the workspace needs review. If Herdr cannot provide
 state, Lupin reports `unknown`. Both states block a new run until resolved.
+An active worker unit also blocks a new run. Lupin stops it only when Herdr
+answers and lists no workspace or agent for the saved workspace. Otherwise the
+skip message says why, and it names the command to run.
 
 `run`, `stop`, `peek`, `schedule`, `pause`, and `resume` can target any fleet
 machine. Local actions run through Lupin. Remote actions use the signed Redis

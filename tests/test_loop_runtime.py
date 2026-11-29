@@ -1119,6 +1119,120 @@ def test_start_loop_refuses_a_running_loop_and_replaces_an_idle_one(
         assert "already running" in message
 
 
+def _active_worker_harness(
+    monkeypatch, tmp_path: Path, make_checkout, *, workspaces, agents=(), herdr_error=None,
+    server_running=True, workspace_id="workspace-1",
+):
+    """A saved loop whose worker unit is still active. Return (launches, unit)."""
+    state_dir = tmp_path / "state"
+    code_dir = tmp_path / "code"
+    make_checkout(code_dir / "widgets")
+    monkeypatch.setattr(loop_runtime, "STATE_DIR", state_dir)
+    monkeypatch.setattr(loop_runtime, "LOOPS_DIR", state_dir / "herdr-loops")
+    monkeypatch.setattr(loop_runtime, "REPOS_FILE", state_dir / "repos")
+    monkeypatch.setattr(loop_runtime, "CODE_DIR", code_dir)
+    monkeypatch.setattr(loop_runtime, "enabled_repos", lambda: {})
+    monkeypatch.setattr(loop_runtime, "_session_info", lambda session: None)
+    unit = {"active": True, "stops": 0}
+
+    def run(argv, **kwargs):
+        if "systemctl" not in argv:
+            return 1, "no session"
+        if "stop" in argv:
+            unit.update(active=False, stops=unit["stops"] + 1)
+            return 0, ""
+        if "--quiet" in argv:
+            return (0 if unit["active"] else 3), ""
+        return 0, "active" if unit["active"] else "inactive"
+
+    monkeypatch.setattr(loop_runtime, "_run", run)
+    monkeypatch.setattr(loop_runtime, "_server_running", lambda session: server_running)
+
+    def list_workspaces(session):
+        if herdr_error:
+            raise loop_runtime.HerdrError(herdr_error)
+        return workspaces
+
+    def list_agents(session):
+        if herdr_error:
+            raise loop_runtime.HerdrError(herdr_error)
+        return list(agents)
+
+    monkeypatch.setattr(loop_runtime, "_workspaces", list_workspaces)
+    monkeypatch.setattr(loop_runtime, "_agents", list_agents)
+    loop_runtime._write_metadata("widgets", {
+        "version": 1,
+        "repo": "widgets",
+        "platform": "omp",
+        "session": loop_runtime.SESSION_NAME,
+        "state": "running",
+        "started_at": "2025-01-02T03:04:05Z",
+        "workspace_id": workspace_id,
+        "pane_id": "pane-1",
+    })
+    launches = []
+
+    def systemd_run(*args, **kwargs):
+        launches.append(args)
+        loop_runtime._set_loop_state("widgets", loop_runtime._read_metadata("widgets"), "running")
+        return 0, ""
+
+    monkeypatch.setattr(loop_runtime, "_systemd_run", systemd_run)
+    return launches, unit
+
+
+def test_start_loop_clears_a_stuck_worker_when_herdr_lists_no_workspace(monkeypatch, tmp_path: Path, make_checkout):
+    launches, unit = _active_worker_harness(monkeypatch, tmp_path, make_checkout, workspaces=[])
+
+    started, message = loop_runtime.start_loop("widgets", platform="omp")
+
+    assert started, message
+    assert unit["stops"] == 1
+    assert len(launches) == 1
+
+
+_OPEN_WORKSPACE = {"id": "workspace-1", "root_pane": {"pane_id": "pane-1", "workspace_id": "workspace-1"}}
+
+
+@pytest.mark.parametrize(
+    "options, tail",
+    [
+        (
+            {"workspaces": [_OPEN_WORKSPACE]},
+            "Herdr still lists workspace workspace-1 with no agent. Run: lupin stop widgets --force",
+        ),
+        (
+            {"workspaces": [_OPEN_WORKSPACE], "agents": [{"workspace_id": "workspace-1"}]},
+            "Herdr still lists an agent in workspace workspace-1. Run: lupin stop widgets",
+        ),
+        (
+            {"workspaces": [], "herdr_error": "Herdr is down"},
+            "Herdr did not answer (Herdr is down). Fix Herdr, then run: lupin stop widgets --force",
+        ),
+        (
+            {"workspaces": [], "server_running": False},
+            "Herdr server lupin-loops is not running, so the pane cannot be checked. "
+            "Start Herdr, then run: lupin stop widgets --force",
+        ),
+        (
+            {"workspaces": [], "workspace_id": None},
+            "No Herdr workspace is saved for widgets, so its pane cannot be checked. "
+            "Run: lupin stop widgets --force",
+        ),
+    ],
+)
+def test_start_loop_keeps_a_stuck_worker_and_names_the_fix(monkeypatch, tmp_path: Path, make_checkout, options, tail):
+    launches, unit = _active_worker_harness(monkeypatch, tmp_path, make_checkout, **options)
+
+    started, message = loop_runtime.start_loop("widgets", platform="omp")
+
+    assert not started
+    assert message.startswith("skip widgets: Lupin loop is already active. ")
+    assert message.endswith(tail)
+    assert unit["stops"] == 0
+    assert launches == []
+
+
 def test_send_loop_types_the_text_then_presses_enter(monkeypatch):
     calls = []
     monkeypatch.setattr(loop_runtime, "_read_metadata", lambda repo: {"session": "lupin-widgets-abc123"})
