@@ -20,7 +20,7 @@ from unittest import mock
 import pytest
 import redis
 
-from lupin import agent, debrief, ledger, loop_runtime, slots_redis
+from lupin import agent, debrief, digest, ledger, loop_runtime, slots_redis
 from lupin.slots import CoordinatorUnreachable
 
 FULL = "acme/widgets"
@@ -599,6 +599,16 @@ def test_a_periodic_window_lists_a_direct_commit_on_the_default_branch():
     md = _markdown(period="12h", responses={"api": [commit]})
 
     assert "- Commit 1111111: fix a (2026-10-02T10:00:00Z)" in _section(md, "Shipped")
+
+
+def test_a_failed_commit_read_is_not_quiet():
+    # No merged PR or closed issue, so only the failed commit read can stop the window being quiet.
+    md = _markdown(period="12h", events=[], claimed=set(), responses={
+        "pr list merged": [], "issue list closed": [], "api": debrief.DebriefError("boom"),
+    })
+
+    assert "- Not collected: gh error. Shipped: commit list." in _section(md, "Shipped")
+    assert not digest.is_quiet(md)
 
 
 def test_list_and_read_periodic_debriefs(tmp_path: Path):

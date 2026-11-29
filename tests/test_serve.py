@@ -6414,8 +6414,8 @@ def test_debrief_index_labels_a_quiet_debrief_as_no_changes_not_as_missing_a_dig
 
     index_body = index.reply.call_args.args[0].decode()
     page_body = page.reply.call_args.args[0].decode()
-    assert "no changes" in index_body and "no digest" not in index_body
-    assert "Nothing changed in this period" in page_body
+    assert "no new commits or merged PRs" in index_body and "no digest" not in index_body
+    assert "No new commits or merged PRs in this period" in page_body
 
 
 def test_image_route_serves_a_picture_a_worker_copied_to_redis_without_asking_github(monkeypatch, redis_port, flush_redis):

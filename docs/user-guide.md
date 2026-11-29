@@ -324,7 +324,7 @@ Debriefs stay as files on the worker that wrote them. Lupin also stores their
 text and digest in Redis. A digest is a short summary from a model. `lupin
 route prose size-s` picks the model. A digest says when data is missing; it
 does not call missing data an empty result. A period with no commit on the
-default branch gets no digest, and the page says "no changes". A merged PR
+default branch gets no digest, and the page says "no new commits or merged PRs". A merged PR
 counts as a commit. A digest is a short story with up to
 three pictures, not a PR list.
 
