@@ -38,6 +38,9 @@ PROMPT_DOC_INLINE_LIMIT = 8000
 # Last entries of the kept ledger that the run prompt shows, and the cap on that text.
 PROMPT_LEDGER_TAIL = 5
 PROMPT_LEDGER_INLINE_LIMIT = 8000
+# Entries the run prompt tells the next run to read, and the most a kept ledger holds.
+PROMPT_LEDGER_READ = 50
+KEPT_LEDGER_MAX_ENTRIES = 100
 # Last lines of the kept HANDOFF.md that the run prompt shows, and the cap on that text.
 PROMPT_HANDOFF_TAIL = 10
 PROMPT_HANDOFF_INLINE_LIMIT = 8000
@@ -1164,7 +1167,8 @@ def _kept_ledger_prompt(path: Path) -> str:
 
     header = (
         f"The most recent entries of the kept ledger at {path} are below. "
-        f"The full file is at {path} if you need more.\n"
+        f"If you need more, read only the last {PROMPT_LEDGER_READ} entries, for example "
+        f"with `jq '.[-{PROMPT_LEDGER_READ}:]' {path}`. Do not read the whole file.\n"
     )
     tail = entries[-PROMPT_LEDGER_TAIL:]
     room = PROMPT_LEDGER_INLINE_LIMIT - len(header) - len("```json\n\n```\n\n")
@@ -1425,7 +1429,26 @@ def _keep_handoff(repo: str, worktree: Path) -> None:
     target = STATE_DIR / "handoffs"
     target.mkdir(parents=True, exist_ok=True, mode=0o750)
     for source, name in found:
-        shutil.copyfile(source, target / name)
+        if name.endswith(".json"):
+            _copy_kept_ledger(source, target / name)
+        else:
+            shutil.copyfile(source, target / name)
+
+
+def _copy_kept_ledger(source: Path, target: Path) -> None:
+    """Copy a loop-state file. A JSON array keeps only its last entries.
+
+    Any other content is copied unchanged: unreadable, not an array, or invalid JSON.
+    """
+    try:
+        entries = json.loads(source.read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError):
+        entries = None
+    if not isinstance(entries, list) or len(entries) <= KEPT_LEDGER_MAX_ENTRIES:
+        shutil.copyfile(source, target)
+        return
+    kept = entries[-KEPT_LEDGER_MAX_ENTRIES:]
+    target.write_text(json.dumps(kept, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
 def _remove_worktree(repo: str, metadata: dict) -> tuple[bool, str]:

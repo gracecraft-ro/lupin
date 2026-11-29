@@ -2226,6 +2226,23 @@ def test_stop_keeps_an_ignored_ledger_file_outside_the_worktree(
     assert not worktree.exists()
 
 
+def test_stop_keeps_only_the_last_hundred_entries_of_a_ledger_array(
+    monkeypatch, tmp_path: Path, make_checkout
+):
+    checkout, worktree, _ = _run_with_worktree(monkeypatch, tmp_path, make_checkout)
+    (checkout / ".git" / "info").mkdir(exist_ok=True)
+    (checkout / ".git" / "info" / "exclude").write_text(".loop/\n", encoding="utf-8")
+    (worktree / ".loop").mkdir()
+    entries = [{"summary": f"entry-{i:03d}"} for i in range(150)]
+    (worktree / ".loop" / "loop-state.json").write_text(json.dumps(entries), encoding="utf-8")
+
+    loop_runtime.stop_loop("widgets", force=True)
+
+    kept = loop_runtime.STATE_DIR / "handoffs" / "widgets.json"
+    assert json.loads(kept.read_text(encoding="utf-8")) == entries[-100:]
+    assert not worktree.exists()
+
+
 def test_next_prompt_names_the_kept_ledger_file_only_when_it_exists(monkeypatch, tmp_path: Path):
     monkeypatch.setattr(loop_runtime, "STATE_DIR", tmp_path)
     monkeypatch.setattr(loop_runtime, "CODE_DIR", tmp_path / "code")
@@ -2284,6 +2301,19 @@ def test_next_prompt_inlines_only_the_last_five_entries_of_a_large_ledger(
     for i in range(1995, 2000):
         assert f'"entry-{i:04d}' in inserted
     assert '"entry-1994' not in inserted
+
+
+def test_next_prompt_says_to_read_only_the_last_fifty_kept_ledger_entries(
+    monkeypatch, tmp_path: Path
+):
+    kept = tmp_path / "handoffs" / "widgets.json"
+    kept.parent.mkdir()
+    kept.write_text(json.dumps([{"summary": "entry"}]), encoding="utf-8")
+
+    prompt = _next_prompt(monkeypatch, tmp_path)
+
+    assert "read only the last 50 entries" in prompt
+    assert f"jq '.[-50:]' {kept}" in prompt
 
 
 def test_next_prompt_inlines_only_the_last_ten_lines_of_a_kept_handoff(
