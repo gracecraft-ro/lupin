@@ -418,7 +418,7 @@ def test_stop_closes_only_loop_workspace_and_stops_empty_session(
         lambda repo, session, workspace, run_id=None: tmp_path / "report.log",
     )
     monkeypatch.setattr(loop_runtime, "_workspace_id", lambda workspace: workspace["id"])
-    monkeypatch.setattr(loop_runtime, "_herdr_json", lambda session, *args: actions.append((session, args)) or {})
+    monkeypatch.setattr(loop_runtime, "_herdr_json", lambda session, *args: actions.append((session, args)) or {"agents": []})
     monkeypatch.setattr(loop_runtime, "_workspaces", lambda session: other_workspaces)
     monkeypatch.setattr(loop_runtime, "_write_metadata", lambda repo, value: writes.append(dict(value)))
 
@@ -1121,7 +1121,7 @@ def test_start_loop_refuses_a_running_loop_and_replaces_an_idle_one(
 
 def _active_worker_harness(
     monkeypatch, tmp_path: Path, make_checkout, *, workspaces, agents=(), herdr_error=None,
-    server_running=True, workspace_id="workspace-1",
+    server_running=True, workspace_id="workspace-1", state="running", extra=None,
 ):
     """A saved loop whose worker unit is still active. Return (launches, unit)."""
     state_dir = tmp_path / "state"
@@ -1158,6 +1158,16 @@ def _active_worker_harness(
             raise loop_runtime.HerdrError(herdr_error)
         return list(agents)
 
+    real_herdr_json = loop_runtime._herdr_json
+
+    def herdr_json(session, *args, **kwargs):
+        if args[:2] == ("status", "server"):
+            if herdr_error:
+                raise loop_runtime.HerdrError(herdr_error)
+            return {"running": server_running}
+        return real_herdr_json(session, *args, **kwargs)
+
+    monkeypatch.setattr(loop_runtime, "_herdr_json", herdr_json)
     monkeypatch.setattr(loop_runtime, "_workspaces", list_workspaces)
     monkeypatch.setattr(loop_runtime, "_agents", list_agents)
     loop_runtime._write_metadata("widgets", {
@@ -1165,10 +1175,11 @@ def _active_worker_harness(
         "repo": "widgets",
         "platform": "omp",
         "session": loop_runtime.SESSION_NAME,
-        "state": "running",
+        "state": state,
         "started_at": "2025-01-02T03:04:05Z",
         "workspace_id": workspace_id,
         "pane_id": "pane-1",
+        **(extra or {}),
     })
     launches = []
 
@@ -1207,7 +1218,8 @@ _OPEN_WORKSPACE = {"id": "workspace-1", "root_pane": {"pane_id": "pane-1", "work
         ),
         (
             {"workspaces": [], "herdr_error": "Herdr is down"},
-            "Herdr did not answer (Herdr is down). Fix Herdr, then run: lupin stop widgets --force",
+            "Herdr did not answer (Herdr is down), so the worker was not stopped. "
+            "Once Herdr answers, run: lupin stop widgets --force",
         ),
         (
             {"workspaces": [], "server_running": False},
@@ -1231,6 +1243,78 @@ def test_start_loop_keeps_a_stuck_worker_and_names_the_fix(monkeypatch, tmp_path
     assert message.endswith(tail)
     assert unit["stops"] == 0
     assert launches == []
+
+
+_REAL_SERVER_RUNNING = loop_runtime._server_running
+_REAL_WORKSPACES = loop_runtime._workspaces
+_REAL_AGENTS = loop_runtime._agents
+_BUSY_REPLY = '{"result": {"type": "error", "message": "busy"}}'
+
+
+@pytest.mark.parametrize("busy_list", ["workspace", "agent"])
+def test_start_loop_keeps_a_worker_when_a_herdr_list_has_no_list_key(monkeypatch, tmp_path: Path, make_checkout, busy_list):
+    launches, unit = _active_worker_harness(monkeypatch, tmp_path, make_checkout, workspaces=[])
+    monkeypatch.setattr(loop_runtime, "_workspaces", _REAL_WORKSPACES)
+    monkeypatch.setattr(loop_runtime, "_agents", _REAL_AGENTS)
+    replies = {"workspace": '{"result": {"workspaces": []}}', "agent": '{"result": {"agents": []}}'}
+    replies[busy_list] = _BUSY_REPLY
+    monkeypatch.setattr(loop_runtime, "_herdr", lambda session, *args, **kwargs: replies[args[0]])
+
+    started, message = loop_runtime.start_loop("widgets", platform="omp")
+
+    assert not started
+    assert "Herdr did not answer" in message
+    assert unit["stops"] == 0
+    assert launches == []
+
+
+@pytest.mark.parametrize(
+    "state, extra, expected",
+    [
+        ("needs_attention", {"reason": "quota_handoff_waiting"}, "Lupin state is needs_attention (quota_handoff_waiting)"),
+        ("running", {"quota_handoff": {"state": "resumable"}}, "Lupin state is running (no reason)"),
+    ],
+)
+def test_start_loop_keeps_a_worker_the_monitor_is_waiting_on(monkeypatch, tmp_path: Path, make_checkout, state, extra, expected):
+    launches, unit = _active_worker_harness(
+        monkeypatch, tmp_path, make_checkout, workspaces=[], state=state, extra=extra,
+    )
+
+    started, message = loop_runtime.start_loop("widgets", platform="omp")
+
+    assert not started
+    assert message.startswith("skip widgets: Lupin loop is already active. " + expected)
+    assert "lupin loops widgets" in message
+    assert "To stop it: lupin stop widgets" in message
+    assert unit["stops"] == 0
+    assert launches == []
+
+
+def test_start_loop_reports_a_busy_herdr_as_no_answer_not_as_a_stopped_server(monkeypatch, tmp_path: Path, make_checkout):
+    launches, unit = _active_worker_harness(
+        monkeypatch, tmp_path, make_checkout, workspaces=[], herdr_error="Herdr timed out",
+    )
+    monkeypatch.setattr(loop_runtime, "_server_running", _REAL_SERVER_RUNNING)
+
+    started, message = loop_runtime.start_loop("widgets", platform="omp")
+
+    assert not started
+    assert "Herdr did not answer (Herdr timed out)" in message
+    assert "not running" not in message
+    assert unit["stops"] == 0
+
+
+def test_stop_keeps_a_legacy_server_when_herdr_cannot_list_its_workspaces(monkeypatch, tmp_path: Path):
+    actions = _stop_harness(monkeypatch, tmp_path, agent=None)
+
+    def busy(session):
+        raise loop_runtime.HerdrError("Herdr is busy")
+
+    monkeypatch.setattr(loop_runtime, "_workspaces", busy)
+
+    loop_runtime.stop_loop("widgets", force=True)
+
+    assert not any(a[:2] == ("session", "stop") for a in actions)
 
 
 def test_send_loop_types_the_text_then_presses_enter(monkeypatch):

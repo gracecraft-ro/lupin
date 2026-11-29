@@ -746,7 +746,9 @@ def _server_running(session: str) -> bool:
 
 def _workspaces(session: str) -> list[dict]:
     result = _herdr_json(session, "workspace", "list")
-    rows = [row for row in result.get("workspaces", []) if isinstance(row, dict)]
+    if not isinstance(result.get("workspaces"), list):
+        raise HerdrError("Herdr workspace list has no workspaces")
+    rows = [row for row in result["workspaces"] if isinstance(row, dict)]
     if any("root_pane" not in row for row in rows):
         # Some Herdr versions list workspaces without their root pane.
         panes = [
@@ -762,8 +764,9 @@ def _workspaces(session: str) -> list[dict]:
 
 
 def _agents(session: str) -> list[dict]:
-    result = _herdr_json(session, "agent", "list")
-    rows = result.get("agents", [])
+    rows = _herdr_json(session, "agent", "list").get("agents")
+    if not isinstance(rows, list):
+        raise HerdrError("Herdr agent list has no agents")
     return [row for row in rows if isinstance(row, dict)]
 
 
@@ -1585,24 +1588,38 @@ def _clear_stuck_worker(repo: str) -> str:
     """Stop an active worker unit whose Herdr workspace is gone. Return "" when stopped.
 
     Otherwise return the reason it stays, and the command to run. Stop only when
-    Herdr answers and lists no workspace or agent for the saved workspace.
+    the saved state is `running` with no open quota handoff, Herdr answers, and
+    Herdr lists no workspace or agent for the saved workspace.
     """
     metadata = _read_metadata(repo) or {}
     session = metadata.get("session") or session_name(repo)
     workspace_id = metadata.get("workspace_id")
     force = f"lupin stop {repo} --force"
+    handoff = metadata.get("quota_handoff")
+    if metadata.get("state") != "running" or (
+        isinstance(handoff, dict) and handoff.get("state") != "completed"
+    ):
+        return (
+            f"Lupin state is {metadata.get('state')} ({metadata.get('reason') or 'no reason'}), "
+            f"so the monitor may still be working. Read it with: lupin loops {repo}. "
+            f"To stop it: lupin stop {repo}"
+        )
     if not workspace_id:
         return f"No Herdr workspace is saved for {repo}, so its pane cannot be checked. Run: {force}"
     try:
-        if not _server_running(session):
-            return (
-                f"Herdr server {session} is not running, so the pane cannot be checked. "
-                f"Start Herdr, then run: {force}"
-            )
+        server = _herdr_json(session, "status", "server", "--json")
         workspaces = _workspaces(session)
         agents = _agents(session)
     except LoopError as exc:
-        return f"Herdr did not answer ({exc}). Fix Herdr, then run: {force}"
+        return (
+            f"Herdr did not answer ({exc}), so the worker was not stopped. "
+            f"Once Herdr answers, run: {force}"
+        )
+    if server.get("running") is not True and server.get("status") != "running":
+        return (
+            f"Herdr server {session} is not running, so the pane cannot be checked. "
+            f"Start Herdr, then run: {force}"
+        )
     if any(row.get("workspace_id") == workspace_id for row in agents):
         return f"Herdr still lists an agent in workspace {workspace_id}. Run: lupin stop {repo}"
     if any(_workspace_id(row) == workspace_id for row in workspaces):
@@ -2795,7 +2812,11 @@ def stop_loop(repo: str, *, force: bool = False, grace: float = HANDOFF_GRACE_S)
                 raise LoopError(output or f"could not stop Lupin worker for {repo}")
             stop_exit_code = rc
             _log_event(repo, metadata, "worker_stop", outcome="stopped", exit_code=rc)
-        if session != SESSION_NAME and not _workspaces(session):
+        try:
+            legacy_empty = session != SESSION_NAME and not _workspaces(session)
+        except HerdrError:
+            legacy_empty = False  # cannot tell it is empty, so keep the old server
+        if legacy_empty:
             _log_event(repo, metadata, "herdr_server_stop_requested", session=session)
             _herdr_json(None, "session", "stop", session, "--json")
             _log_event(repo, metadata, "herdr_server_stopped", session=session)
