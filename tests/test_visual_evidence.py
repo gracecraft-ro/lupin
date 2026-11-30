@@ -1097,6 +1097,19 @@ def note(i, when, body, login="stranger", bot=False):
     }
 
 
+HEAD_SHA = "4d66694e7abe20ef096d0ab39743fa9f71c6ca12"
+OLD_SHA = "5756fecc5b509e0c455780845ee912311ec71c2b"
+
+
+def verdict_body(sha, number=1, repo="octo/repo"):
+    return f"Round 2. LEVEL: size-m. Target: {repo} PR #{number} at {sha}. Diff: +1 lines, -1 lines. Verdict: Ship."
+
+
+def review_from(login, when, body, commit_id, rid=6):
+    return dict(APPROVAL, id=rid, state="COMMENTED", submitted_at=when, body=body, commit_id=commit_id,
+                user={"login": login, "type": "User"})
+
+
 class OwnerAsksTests(unittest.TestCase):
     """owner-asks.py: a comment after the first approval is open until a Loop: comment cites it."""
 
@@ -1167,12 +1180,55 @@ class OwnerAsksTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("UNANSWERED #1 comment 21", out)
 
-    def test_round_verdict_review_after_approval_is_not_an_ask(self):
-        verdict = "Round 2. LEVEL: size-m. Target: silica-ephemera/lupin PR #1 at abc. Verdict: Not Approved."
-        review = dict(APPROVAL, id=6, state="COMMENTED", submitted_at="2026-01-03T00:00:00Z", body=verdict)
+    def test_full_verdict_header_for_this_head_is_not_an_ask(self):
+        review = review_from("stranger", "2026-01-03T00:00:00Z", verdict_body(HEAD_SHA), HEAD_SHA)
         code, out = self.check([APPROVAL, review], [])
         self.assertEqual(code, 0)
         self.assertNotIn("UNANSWERED", out)
+
+    def test_owner_round_review_after_approval_is_an_ask(self):
+        review = review_from("owner", "2026-01-03T00:00:00Z", "Round 2. LEVEL: size-m. Please also fix X.", HEAD_SHA)
+        code, out = self.check([APPROVAL, review], [])
+        self.assertEqual(code, 1)
+        self.assertIn("UNANSWERED #1 review 6 ", out)
+        self.assertIn("(owner)", out)
+
+    def test_stranger_round_review_after_approval_is_an_ask(self):
+        review = review_from("stranger", "2026-01-03T00:00:00Z", "Round 2. LEVEL: size-m. Please also fix X.", HEAD_SHA)
+        code, out = self.check([APPROVAL, review], [])
+        self.assertEqual(code, 1)
+        self.assertIn("UNANSWERED #1 review 6 ", out)
+        self.assertIn("(after approval)", out)
+
+    def test_verdict_header_with_another_head_sha_is_an_ask(self):
+        review = review_from("stranger", "2026-01-03T00:00:00Z", verdict_body(OLD_SHA), HEAD_SHA)
+        code, out = self.check([APPROVAL, review], [])
+        self.assertEqual(code, 1)
+        self.assertIn("UNANSWERED #1 review 6 ", out)
+
+    def test_verdict_header_for_another_pr_or_repo_is_an_ask(self):
+        for body in (verdict_body(HEAD_SHA, number=2), verdict_body(HEAD_SHA, repo="other/repo")):
+            with self.subTest(body=body):
+                review = review_from("stranger", "2026-01-03T00:00:00Z", body, HEAD_SHA)
+                code, out = self.check([APPROVAL, review], [])
+                self.assertEqual(code, 1)
+                self.assertIn("UNANSWERED #1 review 6 ", out)
+
+    def test_loop_reply_must_start_at_the_first_character(self):
+        # Owner ask, then a Loop: reply with a leading newline. It does not cite the ask.
+        comments = [
+            note(21, "2026-01-03T00:00:00Z", "please also fix X", login="owner"),
+            note(22, "2026-01-04T00:00:00Z", "\nLoop: fixed in 1234abc for 21", login="gracecraft-ro"),
+        ]
+        code, out = self.check([APPROVAL], comments)
+        self.assertEqual(code, 1)
+        self.assertIn("UNANSWERED #1 comment 21 ", out)
+
+        # Before the approval, so only the owner rule can make it an ask: a leading newline is not machine text.
+        comments = [note(21, "2025-12-31T00:00:00Z", "\nLoop: please also fix X", login="owner")]
+        code, out = self.check([APPROVAL], comments)
+        self.assertEqual(code, 1)
+        self.assertIn("UNANSWERED #1 comment 21 ", out)
 
     def test_round_text_is_an_ask_unless_it_is_a_verdict_review(self):
         # Not a verdict: the owner's "Round 2. please ..." and a stranger's "Round 3. Please ...".
@@ -1243,7 +1299,10 @@ class LoopCommentRuleTests(unittest.TestCase):
     def test_delegation_loop_verdict_sentence_matches_the_checker(self):
         text = (self.ROOT / "delegation-loop" / "SKILL.md").read_text(encoding="utf-8")
         self.assertIn(
-            "A review whose body starts `Round N. LEVEL: size-x.` (a loop verdict) is not an\nask.",
+            "A loop verdict is not an ask. It is a review whose first line is the full header,\n"
+            "`Round N. LEVEL: size-x. Target: OWNER/REPO PR #<this PR> at <head SHA>.`, where\n"
+            "the SHA is the review's own commit. Any other review that starts `Round N.` is an\n"
+            "ask.",
             text,
         )
         self.assertIn("Only an APPROVED or DISMISSED", text.replace("\n  ", " "))

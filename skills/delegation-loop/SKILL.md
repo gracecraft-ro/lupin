@@ -68,7 +68,9 @@ and is either:
   ask.
 
 Bot comments (for example linear-linkback) are not asks. The checker skips them.
-A review whose body starts `Round N. LEVEL: size-x.` (a loop verdict) is not an
+A loop verdict is not an ask. It is a review whose first line is the full header,
+`Round N. LEVEL: size-x. Target: OWNER/REPO PR #<this PR> at <head SHA>.`, where
+the SHA is the review's own commit. Any other review that starts `Round N.` is an
 ask.
 
 An ask is answered when a later `Loop:` comment cites its id. For an owner ask
@@ -170,9 +172,10 @@ title,body,labels > FILE` for the linked issue, or `gh pr view` with the same
    `herdr pane close <pane_id>`).
 5. If the fix worker ended with no push, the reviewer who started it posts a
    `Round N.` verdict review at the same head SHA, with the same findings and
-   the line `The fix worker did not push.` The first line is
-   `Round N. LEVEL: <LEVEL>.`, as in "Output format" in `code-review`. Check the
-   stall rule (step 3) before posting. That is the next round.
+   the line `The fix worker did not push.` The first line is the full header,
+   `Round N. LEVEL: <LEVEL>. Target: OWNER/REPO PR #<number> at <head SHA>.`, as in
+   "Output format" in `code-review`. Check the stall rule (step 3) before posting.
+   That is the next round.
 
 ### Roll up Dependabot PRs
 
