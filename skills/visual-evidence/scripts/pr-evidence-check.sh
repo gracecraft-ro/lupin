@@ -89,22 +89,80 @@ if [ ${#user_globs[@]} -gt 0 ]; then
 fi
 visual_re=$(printf '%s\n' "${globs[@]}" | paste -sd '|' -)
 
-# A local picture path that is not embedded. Before these rules run, a comment
-# loses its fenced blocks, its code spans, and its http(s) URLs. Then a line
-# fails when:
-#   local_line_re  the line is only a picture file name
+# A local picture path that is not embedded. The raw check runs on the comment
+# text with code removed (see strip_code) and then with its URLs removed. A
+# line fails when:
+#   local_line_re  the line is only a picture file name (bold, quote, or list marks allowed)
 #   local_dir_re   a picture file name has a directory part (any "/" before it)
 #   local_embed_re a markdown image or <img> names a picture file
 # A bare file name in prose, with no directory, passes.
 picture='[A-Za-z0-9_./~-]+[.](png|jpe?g|gif|webp|svg|mp4|mov|webm)'
-local_line_re="^[[:space:]]*([-*+>][[:space:]]+)?[\`<(]*${picture}[\`>)]*[.:]?[[:space:]]*\$"
+local_line_re="^[[:space:]]*([-*+>][[:space:]]+)?[\`<(*_]*${picture}[\`>)*_]*[.:]?[[:space:]]*\$"
 local_dir_re='/[^/]*[.](png|jpe?g|gif|webp|svg|mp4|mov|webm)([^[:alnum:]]|$)'
 local_embed_re="(!\\[[^]]*\\]\\(|<img[^>]*src=)[[:space:]\"']*${picture}"
 
-# Print the text of one comment with the parts that are not a reference removed.
-strip_text() {
-  awk '/^[[:space:]]*(```|~~~)/ { fence = !fence; next } !fence' |
-    sed -E -e 's/(`+)[^`]*\1//g' -e "s#https?://[^[:space:]<>()\"']*##g"
+# Remove the text of code from one comment. CRLF goes first. A fence opens with
+# three or more backticks or tildes, after any spaces or quote marks. It closes
+# on a line of the same character, at least as long, with nothing after it. A
+# fence that never closes runs to the end of the comment. A code span opens
+# with a run of backticks and closes at a run of the same length. An opening
+# run with no closing run stays as text.
+strip_code() {
+  tr -d '\r' | awk '
+    function run(s, c,   n) {
+      n = 0
+      while (substr(s, n + 1, 1) == c) n++
+      return n
+    }
+    # The fence run that opens here, or "". A backtick fence has no backtick in its info string.
+    function opener(s,   c, n, rest) {
+      sub(/^[ \t>]*/, "", s)
+      c = substr(s, 1, 1)
+      if (c != "`" && c != "~") return ""
+      n = run(s, c)
+      rest = substr(s, n + 1)
+      if (n < 3 || (c == "`" && index(rest, "`") > 0)) return ""
+      return substr(s, 1, n)
+    }
+    function closes(s, open,   c, n) {
+      sub(/^[ \t>]*/, "", s)
+      c = substr(open, 1, 1)
+      n = run(s, c)
+      return n >= length(open) && substr(s, n + 1) ~ /^[ \t]*$/
+    }
+    function spans(s,   out, i, n, t, j, m) {
+      out = ""
+      while ((i = index(s, "`")) > 0) {
+        out = out substr(s, 1, i - 1)
+        s = substr(s, i)
+        n = run(s, "`")
+        t = substr(s, n + 1)
+        for (;;) {
+          j = index(t, "`")
+          if (j == 0) break
+          t = substr(t, j)
+          m = run(t, "`")
+          t = substr(t, m + 1)
+          if (m == n) { s = t; break }
+        }
+        if (j == 0) { out = out substr(s, 1, n); s = substr(s, n + 1) }
+      }
+      return out s
+    }
+    {
+      if (open_fence != "") {
+        if (closes($0, open_fence)) open_fence = ""
+        next
+      }
+      open_fence = opener($0)
+      if (open_fence == "") print spans($0)
+    }
+  '
+}
+
+# Remove http(s) URLs and scheme-less URLs (a first part with a dot, then "/").
+strip_urls() {
+  sed -E -e "s#https?://[^[:space:]<>()\"']*##g" -e "s#[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+/[^[:space:]<>()\"']*##g"
 }
 
 prs=("$@")
@@ -153,19 +211,17 @@ for n in "${prs[@]}"; do
     bad=1
     continue
   }
-  comments=""
-  stripped=""
+  code_free=""
   for enc in $encoded; do
     text=$(printf '%s' "$enc" | base64 -d) || {
       echo "error #$n: cannot decode a comment" >&2
       bad=1
       continue 2
     }
-    comments="$comments$text"$'\n'
-    stripped="$stripped$(printf '%s\n' "$text" | strip_text)"$'\n'
+    code_free="$code_free$(printf '%s\n' "$text" | strip_code)"$'\n'
   done
-  cnt=$(printf '%s\n' "$comments" | grep -o 'user-attachments/assets/' | awk 'END{print NR+0}')
-  raw=$(printf '%s' "$stripped" | grep -ciE "$local_line_re|$local_dir_re|$local_embed_re")
+  cnt=$(printf '%s' "$code_free" | grep -o 'user-attachments/assets/' | awk 'END{print NR+0}')
+  raw=$(printf '%s' "$code_free" | strip_urls | grep -ciE "$local_line_re|$local_dir_re|$local_embed_re")
   body=$(gh pr view "$n" --repo "$repo" --json body --jq .body) || body=""
   issue_only=$(printf '%s' "$body" | grep -ciE 'attached (in|on) the issue|issue comment')
   impact=$(printf '%s' "$body" | grep -ciE '^User impact:')

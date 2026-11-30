@@ -1225,6 +1225,87 @@ class PrEvidenceCheckTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("local-picture-path-not-embedded=1-line(s)", result.stdout)
 
+    def test_bold_bare_name_line_fails(self):
+        self.set_pr("src/lupin/serve.py\n", f"{UPLOAD_1}\n{UPLOAD_2}\n**before.png**\n")
+        result = self.check()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("local-picture-path-not-embedded=1-line(s)", result.stdout)
+
+    def test_upload_syntax_in_code_does_not_count_as_a_picture(self):
+        quoted = "Example: `![x](https://github.com/user-attachments/assets/1)`\n"
+        self.set_pr("src/lupin/serve.py\n", [quoted, quoted])
+        result = self.check()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("pictures-on-the-PR=0", result.stdout)
+
+    def test_longer_fence_holds_a_shorter_fence_line(self):
+        comment = "````\n```\n![x](./evidence/1/a.png)\n````\n" f"{UPLOAD_1}\n{UPLOAD_2}\n"
+        self.set_pr("src/lupin/serve.py\n", comment)
+        result = self.check()
+        self.assertEqual(result.returncode, 0, result.stdout)
+
+    def test_tilde_fence_holds_a_backtick_line(self):
+        comment = "~~~\n```\n![x](./evidence/1/a.png)\n~~~\n" f"{UPLOAD_1}\n{UPLOAD_2}\n"
+        self.set_pr("src/lupin/serve.py\n", comment)
+        result = self.check()
+        self.assertEqual(result.returncode, 0, result.stdout)
+
+    def test_fence_closes_only_on_a_bare_fence_line(self):
+        comment = "```\n```python\n![x](./a.png)\n```\n" f"{UPLOAD_1}\n{UPLOAD_2}\n"
+        self.set_pr("src/lupin/serve.py\n", comment)
+        result = self.check()
+        self.assertEqual(result.returncode, 0, result.stdout)
+
+    def test_multi_backtick_code_span_passes(self):
+        comment = (
+            "Use ``a `b` c`` and `` `![x](./evidence/5/before.png)` ``.\n"
+            f"{UPLOAD_1}\n{UPLOAD_2}\n"
+        )
+        self.set_pr("src/lupin/serve.py\n", comment)
+        result = self.check()
+        self.assertEqual(result.returncode, 0, result.stdout)
+
+    def test_unclosed_backtick_is_text_so_its_picture_fails(self):
+        self.set_pr(
+            "src/lupin/serve.py\n",
+            f"a `unclosed ![x](./evidence/5/before.png)\n{UPLOAD_1}\n{UPLOAD_2}\n",
+        )
+        result = self.check()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("local-picture-path-not-embedded=1-line(s)", result.stdout)
+
+    def test_crlf_fence_passes_and_crlf_raw_line_fails(self):
+        self.set_pr(
+            "src/lupin/serve.py\n",
+            f"```\r\n![x](./evidence/5/before.png)\r\n```\r\n{UPLOAD_1}\r\n{UPLOAD_2}\r\n",
+        )
+        result = self.check()
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.set_pr("src/lupin/serve.py\n", f"{UPLOAD_1}\r\n{UPLOAD_2}\r\nevidence/5/before.png\r\n")
+        result = self.check()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("local-picture-path-not-embedded=1-line(s)", result.stdout)
+
+    def test_quoted_and_indented_fences_pass_and_quoted_raw_line_fails(self):
+        quoted = "> ```\n> ![x](./evidence/5/before.png)\n> ```\n"
+        indented = "- item\n  ```\n  ![x](./evidence/5/before.png)\n  ```\n"
+        for comment in (quoted, indented):
+            with self.subTest(comment=comment):
+                self.set_pr("src/lupin/serve.py\n", f"{comment}{UPLOAD_1}\n{UPLOAD_2}\n")
+                result = self.check()
+                self.assertEqual(result.returncode, 0, result.stdout)
+        self.set_pr("src/lupin/serve.py\n", f"> ![x](./evidence/5/before.png)\n{UPLOAD_1}\n{UPLOAD_2}\n")
+        result = self.check()
+        self.assertEqual(result.returncode, 1, result.stdout)
+
+    def test_scheme_less_url_with_a_picture_name_passes(self):
+        self.set_pr(
+            "src/lupin/serve.py\n",
+            f"see github.com/org/repo/blob/main/docs/shot.png\n{UPLOAD_1}\n{UPLOAD_2}\n",
+        )
+        result = self.check()
+        self.assertEqual(result.returncode, 0, result.stdout)
+
 
 REVIEW_LINT = SCRIPTS.parents[1] / "code-review" / "scripts" / "review-lint.sh"
 REVIEW_BODY = (
