@@ -931,6 +931,14 @@ class QuotaRenderingTests(unittest.TestCase):
         self.assertIn("No shared 7-day usage data cached yet", page)
         self.assertNotIn("<td>claude</td><td>0</td>", page)
 
+    def test_usage_page_title_matches_nav_label(self):
+        with (
+            mock.patch.object(quota_cache, "read_snapshot", return_value={}),
+            mock.patch.object(usage_cache, "read_snapshot", return_value={}),
+        ):
+            page = serve.render_usage().decode()
+        self.assertIn("<title>Usage</title>", page)
+
 
 class BindAddressTests(unittest.TestCase):
     def test_allows_loopback(self):
@@ -1304,6 +1312,16 @@ class ModelTierTests(unittest.TestCase):
             handler.do_GET()
         fake_render.assert_called_once_with(sent="pulled today's models", connection={})
 
+    def test_models_path_redirects_to_model_tiers(self):
+        handler = serve.Handler.__new__(serve.Handler)
+        handler.path = "/models"
+        handler.host_ok = mock.Mock(return_value=True)
+        handler.reply = mock.Mock()
+        handler.redirect = mock.Mock()
+        handler.do_GET()
+        handler.redirect.assert_called_once_with("/model-tiers")
+        handler.reply.assert_not_called()
+
 
 class ModelSnapshotTests(unittest.TestCase):
     """`load_model_snapshot`/`snapshot_models`/`match_live_model` -- the
@@ -1517,6 +1535,12 @@ class AllModelsTableTests(unittest.TestCase):
         self.assertIn("No model snapshot yet", page)
         self.assertIn("no live data", page)
         self.assertIn("never pulled", page)
+
+    def test_status_lines_name_the_pull_they_report(self):
+        self.write_tiers({"coding": {"tiers": {"tier1": [{"model": "sonnet", "effort": "high"}]}}})
+        page = self.render()
+        self.assertIn("Last model pull: ", page)
+        self.assertIn("Last benchmark pull: ", page)
 
     def test_matched_tier_pick_shows_live_price_not_no_live_data(self):
         self.write_tiers({"coding": {"tiers": {"tier1": [{"model": "sonnet", "effort": "high"}]}}})

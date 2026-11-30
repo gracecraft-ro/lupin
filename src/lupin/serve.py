@@ -2434,7 +2434,7 @@ def render_usage(*, connection: dict | None = None) -> bytes:
         )
     body.append("</table></div>")
     return page(
-        "Agent usage", "".join(body), extra_css="main{max-width:none}", active="usage"
+        "Usage", "".join(body), extra_css="main{max-width:none}", active="usage"
     )
 
 
@@ -2921,8 +2921,8 @@ def render_model_tiers(*, sent: str | None = None, connection: dict | None = Non
         body.append(f"<p class=dim>{esc(sent)}</p>")
     body.append(
         "<section class='card model-freshness model-status' aria-label='Data freshness'>"
-        f"<span class=dim>Model list: {_snapshot_age(snapshot.get('fetched_at') if snapshot else None)}{model_status}</span>"
-        f"<span class=dim>Benchmark scores: {_snapshot_age(benchmark_snapshot.get('fetched_at') if benchmark_snapshot else None)} "
+        f"<span class=dim>Last model pull: {_snapshot_age(snapshot.get('fetched_at') if snapshot else None)}{model_status}</span>"
+        f"<span class=dim>Last benchmark pull: {_snapshot_age(benchmark_snapshot.get('fetched_at') if benchmark_snapshot else None)} "
         f"({len(scored_benchmarks)}/{len(benchmark_scores)} scored)</span>"
         f"{score_freshness}{benchmark_status}"
         "<span class='model-status-spacer'></span>"
@@ -4342,6 +4342,8 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(render_usage(connection=self.fleet_connection))
         elif url.path == "/model-tiers":
             self.reply(render_model_tiers(sent=query.get("sent"), connection=self.fleet_connection))
+        elif url.path == "/models":
+            self.redirect("/model-tiers")
         elif url.path == "/machines":
             try:
                 records = machines.machines(self.fleet_connection, strict=True)
