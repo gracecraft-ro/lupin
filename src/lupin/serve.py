@@ -1285,7 +1285,7 @@ a{color:var(--ok);text-decoration:none}
 a:hover{color:var(--ink);text-decoration:underline}
 .skip-link{position:absolute;top:-100px;left:.5rem;z-index:100;padding:.45rem .8rem;
 border-radius:8px;background:var(--surface);color:var(--ink);font:600 14px var(--sans)}
-.skip-link:focus{top:.5rem;outline:2px solid var(--ok);outline-offset:2px}
+.skip-link:focus{position:static;display:inline-block;margin:.5rem;outline:2px solid var(--ok);outline-offset:2px}
 .shell{display:flex;min-height:100vh}
 .side{width:200px;flex:none;background:var(--side);border-right:1px solid var(--line);
 padding:22px 14px;display:flex;flex-direction:column;position:sticky;top:0;
@@ -1321,6 +1321,7 @@ background:var(--surface);color:var(--ink);cursor:pointer}
 :root[data-theme="dark"] .iconbtn .icon-moon{display:none}
 main{max-width:1500px;padding:1.5rem 1.75rem 4rem;flex:1;min-width:0}
 main:focus{outline:none}
+main:focus-visible{outline:2px solid var(--ok);outline-offset:-2px}
 h1{font-size:1.25rem;margin:0}
 h2{font-size:.8rem;margin:2rem 0 .6rem;color:var(--ink2);font-family:var(--mono);
 text-transform:uppercase;letter-spacing:.06em}
