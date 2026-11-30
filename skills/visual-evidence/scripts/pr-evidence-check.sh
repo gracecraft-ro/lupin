@@ -101,14 +101,21 @@ local_line_re="^[[:space:]]*([-*+>][[:space:]]+)?[\`<(*_]*${picture}[\`>)*_]*[.:
 local_dir_re='/[^/]*[.](png|jpe?g|gif|webp|svg|mp4|mov|webm)([^[:alnum:]]|$)'
 local_embed_re="(!\\[[^]]*\\]\\(|<img[^>]*src=)[[:space:]\"']*${picture}"
 
+# A picture is embedded: ![..](https://..), <img src="https://..">, or an upload
+# URL alone on its line. A plain link does not count.
+embed_re="!\\[[^]]*\\]\\(https://|<img[^>]*src=[\"']?https://"
+bare_re='^[[:space:]]*https://(github\.com/user-attachments|user-images\.githubusercontent\.com)/[^[:space:]]*[[:space:]]*$'
+
 # Remove the text of code from one comment. CRLF goes first. A fence opens with
 # three or more backticks or tildes, after any spaces or quote marks. It closes
 # on a line of the same character, at least as long, with nothing after it. A
 # fence that never closes runs to the end of the comment. A code span opens
 # with a run of backticks and closes at a run of the same length. An opening
 # run with no closing run stays as text.
+# $1 is "hide" or "show". "hide" removes the lines of a fence that never
+# closes, for the picture count. "show" keeps them, for the raw-path check.
 strip_code() {
-  tr -d '\r' | awk '
+  tr -d '\r' | awk -v keep="$1" '
     function run(s, c,   n) {
       n = 0
       while (substr(s, n + 1, 1) == c) n++
@@ -151,18 +158,22 @@ strip_code() {
     }
     {
       if (open_fence != "") {
-        if (closes($0, open_fence)) open_fence = ""
+        if (closes($0, open_fence)) { open_fence = ""; held = "" }
+        else held = held $0 "\n"
         next
       }
       open_fence = opener($0)
       if (open_fence == "") print spans($0)
     }
+    END { if (keep == "show") printf "%s", held }
   '
 }
 
-# Remove http(s) URLs and scheme-less URLs (a first part with a dot, then "/").
+# Remove http(s) URLs. Remove a scheme-less URL only when it starts a word and
+# names github.com or user-images.githubusercontent.com. A folder with a dot in
+# its name (./evidence/2026.11.29/) is not a host, so it stays.
 strip_urls() {
-  sed -E -e "s#https?://[^[:space:]<>()\"']*##g" -e "s#[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+/[^[:space:]<>()\"']*##g"
+  sed -E -e "s#https?://[^[:space:]<>()\"']*##g" -e "s#(^|[^A-Za-z0-9./_~-])(github[.]com|user-images[.]githubusercontent[.]com)/[^[:space:]<>()\"']*#\\1#g"
 }
 
 prs=("$@")
@@ -212,16 +223,20 @@ for n in "${prs[@]}"; do
     continue
   }
   code_free=""
+  shown=""
   for enc in $encoded; do
     text=$(printf '%s' "$enc" | base64 -d) || {
       echo "error #$n: cannot decode a comment" >&2
       bad=1
       continue 2
     }
-    code_free="$code_free$(printf '%s\n' "$text" | strip_code)"$'\n'
+    code_free="$code_free$(printf '%s\n' "$text" | strip_code hide)"$'\n'
+    shown="$shown$(printf '%s\n' "$text" | strip_code show)"$'\n'
   done
-  cnt=$(printf '%s' "$code_free" | grep -o 'user-attachments/assets/' | awk 'END{print NR+0}')
-  raw=$(printf '%s' "$code_free" | strip_urls | grep -ciE "$local_line_re|$local_dir_re|$local_embed_re")
+  embeds=$(printf '%s' "$code_free" | grep -oE "$embed_re" | awk 'END{print NR+0}')
+  bare=$(printf '%s' "$code_free" | grep -cE "$bare_re")
+  cnt=$((embeds + bare))
+  raw=$(printf '%s' "$shown" | strip_urls | grep -ciE "$local_line_re|$local_dir_re|$local_embed_re")
   body=$(gh pr view "$n" --repo "$repo" --json body --jq .body) || body=""
   issue_only=$(printf '%s' "$body" | grep -ciE 'attached (in|on) the issue|issue comment')
   impact=$(printf '%s' "$body" | grep -ciE '^User impact:')

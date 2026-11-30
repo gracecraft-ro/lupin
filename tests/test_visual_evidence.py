@@ -1214,7 +1214,7 @@ class PrEvidenceCheckTests(unittest.TestCase):
         self.set_pr("src/lupin/serve.py\n", comment)
         result = self.check()
         self.assertEqual(result.returncode, 0, result.stdout)
-        self.assertIn("ok    #5 pictures=2", result.stdout)
+        self.assertIn("ok    #5 pictures=3", result.stdout)
 
     def test_open_fence_in_one_comment_does_not_hide_the_next(self):
         self.set_pr(
@@ -1305,6 +1305,54 @@ class PrEvidenceCheckTests(unittest.TestCase):
         )
         result = self.check()
         self.assertEqual(result.returncode, 0, result.stdout)
+
+    def test_unclosed_fence_does_not_hide_a_raw_path(self):
+        self.set_pr(
+            "src/lupin/serve.py\n",
+            [f"{UPLOAD_1}\n{UPLOAD_2}\n", "Before:\n```\nAfter: ./evidence/5/after.png\n"],
+        )
+        result = self.check()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("local-picture-path-not-embedded=1-line(s)", result.stdout)
+
+    def test_unclosed_fence_does_not_count_its_pictures(self):
+        self.set_pr("src/lupin/serve.py\n", f"```\n{UPLOAD_1}\n{UPLOAD_2}\n")
+        result = self.check()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("pictures-on-the-PR=0", result.stdout)
+
+    def test_dotted_folder_in_a_local_path_fails(self):
+        forms = [
+            "Before: ./evidence/2026.11.29/before.png",
+            "![Before](./evidence/v1.2/before.png)",
+            "Shot: evidence/v1.2/before.png",
+        ]
+        for form in forms:
+            with self.subTest(form=form):
+                self.set_pr("src/lupin/serve.py\n", f"{UPLOAD_1}\n{UPLOAD_2}\n{form}\n")
+                result = self.check()
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn("local-picture-path-not-embedded=1-line(s)", result.stdout)
+
+    def test_plain_links_to_attachments_are_not_pictures(self):
+        comment = (
+            "[zip](https://github.com/user-attachments/assets/1)\n"
+            "[log](https://github.com/user-attachments/assets/2)\n"
+        )
+        self.set_pr("src/lupin/serve.py\n", comment)
+        result = self.check()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("pictures-on-the-PR=0", result.stdout)
+
+    def test_bare_upload_line_and_img_upload_count_as_pictures(self):
+        comment = (
+            "https://github.com/user-attachments/assets/1\n"
+            '<img src="https://github.com/user-attachments/assets/2">\n'
+        )
+        self.set_pr("src/lupin/serve.py\n", comment)
+        result = self.check()
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("ok    #5 pictures=2", result.stdout)
 
 
 REVIEW_LINT = SCRIPTS.parents[1] / "code-review" / "scripts" / "review-lint.sh"

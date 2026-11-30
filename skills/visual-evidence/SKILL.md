@@ -42,9 +42,16 @@ $SKILL/scripts/pr-evidence-check.sh --repo OWNER/REPO [PR ...]
 - A repository with other visual paths passes `--visual-glob REGEX`, one per
   path group. The default covers common web paths, the .svelte, .vue, .css,
   .scss, and .html files, and `src/lupin/serve.py` (the lupin dashboard).
-- A comment that keeps a local picture path fails. Two forms fail: a line that
-  is only the path, and `![name](path)` with a local path. Upload the picture
-  and embed it as `![name](./file.png)` (see `ship`).
+- The checker counts a picture only when it is embedded: `![name](https://...)`,
+  `<img src="https://...">`, or an upload URL alone on its line. A plain link
+  does not count.
+- A comment with a local picture path fails. A path line, a path with a folder,
+  or an image that names a local file fails. A code fence that never closes
+  does not hide a path. A bare file name in prose passes.
+- A scheme-less URL is skipped only when it starts with `github.com/` or
+  `user-images.githubusercontent.com/`.
+- Attach each picture with `--attach` (see `ship`). The comment then shows a
+  `https://github.com/user-attachments/...` link.
 - A `FAIL` line is a BLOCKING finding in a review, and an order back to the
   author in a loop cycle.
 
