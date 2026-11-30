@@ -100,6 +100,10 @@ picture='[A-Za-z0-9_./~-]+[.](png|jpe?g|gif|webp|svg|mp4|mov|webm)'
 local_line_re="^[[:space:]]*([-*+>][[:space:]]+)?[\`<(*_]*${picture}[\`>)*_]*[.:]?[[:space:]]*\$"
 local_dir_re='/[^/]*[.](png|jpe?g|gif|webp|svg|mp4|mov|webm)([^[:alnum:]]|$)'
 local_embed_re="(!\\[[^]]*\\]\\(|<img[^>]*src=)[[:space:]\"']*${picture}"
+# A line that is only one local picture path in a code span fails. A label
+# (Before:), list or quote marks, and emphasis are allowed. Quoted syntax
+# (![..](..), <img>) and URLs do not match.
+span_re="^[[:space:]]*([-*+>][[:space:]]+)*([A-Za-z]+[[:space:]]*:[[:space:]]*)?[*_]*(\`|\`\`)[*_]*[^][\`<>()!:|]*[.](png|jpe?g|gif|webp|svg|mp4|mov|webm)[*_]*(\`|\`\`)[*_]*[.:]?[[:space:]]*\$"
 
 # A picture is embedded: ![..](https://..), <img src="https://..">, or an upload
 # URL alone on its line. A plain link does not count.
@@ -112,8 +116,9 @@ bare_re='^[[:space:]]*https://(github\.com/user-attachments|user-images\.githubu
 # fence that never closes runs to the end of the comment. A code span opens
 # with a run of backticks and closes at a run of the same length. An opening
 # run with no closing run stays as text.
-# $1 is "hide" or "show". "hide" removes the lines of a fence that never
-# closes, for the picture count. "show" keeps them, for the raw-path check.
+# $1 is "hide", "show", or "span". "hide" removes the lines of a fence that
+# never closes, for the picture count. "show" keeps them, for the raw-path
+# check. "span" keeps code spans and drops every fence line, for the span check.
 strip_code() {
   tr -d '\r' | awk -v keep="$1" '
     function run(s, c,   n) {
@@ -163,7 +168,7 @@ strip_code() {
         next
       }
       open_fence = opener($0)
-      if (open_fence == "") print spans($0)
+      if (open_fence == "") print (keep == "span" ? $0 : spans($0))
     }
     END { if (keep == "show") printf "%s", held }
   '
@@ -224,6 +229,7 @@ for n in "${prs[@]}"; do
   }
   code_free=""
   shown=""
+  spanned=""
   for enc in $encoded; do
     text=$(printf '%s' "$enc" | base64 -d) || {
       echo "error #$n: cannot decode a comment" >&2
@@ -232,11 +238,14 @@ for n in "${prs[@]}"; do
     }
     code_free="$code_free$(printf '%s\n' "$text" | strip_code hide)"$'\n'
     shown="$shown$(printf '%s\n' "$text" | strip_code show)"$'\n'
+    spanned="$spanned$(printf '%s\n' "$text" | strip_code span)"$'\n'
   done
   embeds=$(printf '%s' "$code_free" | grep -oE "$embed_re" | awk 'END{print NR+0}')
   bare=$(printf '%s' "$code_free" | grep -cE "$bare_re")
   cnt=$((embeds + bare))
   raw=$(printf '%s' "$shown" | strip_urls | grep -ciE "$local_line_re|$local_dir_re|$local_embed_re")
+  span=$(printf '%s' "$spanned" | strip_urls | grep -ciE "$span_re")
+  raw=$((raw + span))
   body=$(gh pr view "$n" --repo "$repo" --json body --jq .body) || body=""
   issue_only=$(printf '%s' "$body" | grep -ciE 'attached (in|on) the issue|issue comment')
   impact=$(printf '%s' "$body" | grep -ciE '^User impact:')

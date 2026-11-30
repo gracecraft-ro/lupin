@@ -1354,6 +1354,39 @@ class PrEvidenceCheckTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertIn("ok    #5 pictures=2", result.stdout)
 
+    def test_backticked_local_picture_alone_on_a_line_fails(self):
+        forms = [
+            "Before: `./evidence/5/before.png`",
+            "- `./evidence/5/before.png`",
+            "**`./evidence/5/before.png`**",
+            "> `before.png`",
+            "``./evidence/5/before.png``",
+            "`./my shots/before.png`",
+        ]
+        for form in forms:
+            with self.subTest(form=form):
+                self.set_pr("src/lupin/serve.py\n", f"{UPLOAD_1}\n{UPLOAD_2}\n{form}\n")
+                result = self.check()
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn("local-picture-path-not-embedded=1-line(s)", result.stdout)
+
+    def test_code_span_in_a_sentence_table_or_quoted_syntax_passes(self):
+        lines = [
+            "Use `./evidence/5/before.png` for the layout.",
+            "`![x](./evidence/5/before.png)`",
+            '`<img src="./evidence/5/before.png">`',
+            "`[before](./evidence/5/before.png)`",
+            "| `./evidence/5/before.png` | Before |",
+            "`https://example.com/shot.png`",
+            "Use `before.png`",
+            "```\n`./evidence/5/before.png`\n```",
+        ]
+        for line in lines:
+            with self.subTest(line=line):
+                self.set_pr("src/lupin/serve.py\n", f"{line}\n{UPLOAD_1}\n{UPLOAD_2}\n")
+                result = self.check()
+                self.assertEqual(result.returncode, 0, result.stdout)
+
 
 REVIEW_LINT = SCRIPTS.parents[1] / "code-review" / "scripts" / "review-lint.sh"
 REVIEW_BODY = (
