@@ -1664,7 +1664,7 @@ class AllModelsTableTests(unittest.TestCase):
         warning = page.index("1 model-tier category has not been verified in over 30 days")
         comparison = page.index("<h2>Category and tier comparison</h2>")
         routing = page.index("<h2>Routing by task category</h2>")
-        self.assertLess(page.index("Model list:"), warning)
+        self.assertLess(page.index("Last model pull:"), warning)
         self.assertLess(warning, comparison)
         self.assertLess(comparison, routing)
         self.assertIn("1 stale source score", page)
