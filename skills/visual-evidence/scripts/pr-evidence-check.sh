@@ -9,7 +9,8 @@
 # visual when a changed file matches a visual glob and is not under tests/.
 # A visual pull request must have at least --min-pictures image attachments in
 # a comment on the pull request, and a "User impact:" line in its body. A body
-# that points the reader at the linked issue fails the check.
+# that points the reader at the linked issue fails the check. A comment with a
+# local picture path, not embedded, fails the check.
 #
 # Print one line per pull request: ok, FAIL, or n/a. Exit 0 when no pull
 # request fails. Exit 1 when one fails. Exit 2 on a usage error.
@@ -19,7 +20,7 @@
 set -u
 
 usage() {
-  sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 repo=""
@@ -80,11 +81,19 @@ if [ -z "${GH_TOKEN:-}" ] && [ -n "${GH_TOKEN_FILE:-}" ]; then
 fi
 
 # A repository with other paths passes its own --visual-glob values.
-globs=('^(src/ui|src/gl|src/styles|src/components|app/|site/|site-src/|docs/mockups|src/core/export)' '\.(svelte|vue|css|scss|html)$')
+# src/lupin/serve.py renders the lupin dashboard HTML.
+globs=('^(src/ui|src/gl|src/styles|src/components|app/|site/|site-src/|docs/mockups|src/core/export)' '\.(svelte|vue|css|scss|html)$' '^src/lupin/serve\.py$')
 if [ ${#user_globs[@]} -gt 0 ]; then
   globs=("${user_globs[@]}")
 fi
 visual_re=$(printf '%s\n' "${globs[@]}" | paste -sd '|' -)
+
+# A local picture path that is not embedded: a line that is only the path, or
+# a markdown image whose target is a local path. Prose that names a file does
+# not match. A picture embedded by upload has a https URL and does not match.
+picture='[A-Za-z0-9_./~-]+[.](png|jpe?g|gif|webp|svg|mp4|mov|webm)'
+local_line_re="^[[:space:]]*([-*+>][[:space:]]+)?[\`<(]*${picture}[\`>)]*[.:]?[[:space:]]*\$"
+local_embed_re="!\\[[^]]*\\]\\([[:space:]]*${picture}[[:space:]]*\\)"
 
 prs=("$@")
 if [ ${#prs[@]} -eq 0 ]; then
@@ -125,14 +134,19 @@ for n in "${prs[@]}"; do
     echo "n/a   #$n (no visual files in the PR commits)"
     continue
   fi
-  cnt=$(gh api --paginate "repos/$repo/issues/$n/comments" \
-    --jq '[.[]|(.body|[match("user-attachments/assets/";"g")]|length)]|add // 0' |
-    awk '{s+=$1} END{print s+0}') || cnt=0
+  comments=$(gh api --paginate "repos/$repo/issues/$n/comments" --jq '.[].body') || {
+    echo "error #$n: cannot read the comments" >&2
+    bad=1
+    continue
+  }
+  cnt=$(printf '%s\n' "$comments" | grep -o 'user-attachments/assets/' | awk 'END{print NR+0}')
+  raw=$(printf '%s\n' "$comments" | grep -ciE "$local_line_re|$local_embed_re")
   body=$(gh pr view "$n" --repo "$repo" --json body --jq .body) || body=""
   issue_only=$(printf '%s' "$body" | grep -ciE 'attached (in|on) the issue|issue comment')
   impact=$(printf '%s' "$body" | grep -ciE '^User impact:')
   msg=""
   [ "$cnt" -lt "$min_pictures" ] && msg="$msg pictures-on-the-PR=$cnt(need $min_pictures)"
+  [ "$raw" -gt 0 ] && msg="$msg local-picture-path-not-embedded=$raw-line(s)"
   [ "$issue_only" -gt 0 ] && msg="$msg body-says-pictures-are-on-the-issue"
   [ "$impact" -lt 1 ] && msg="$msg no-'User impact:'-line"
   if [ -z "$msg" ]; then

@@ -629,7 +629,9 @@ HEAD`. It must print nothing.
    production when its latest formal review approves the current head SHA
    (`commit_id`), with a body that is not blank and no merge conflicts. A blank `APPROVE` does not
    count, and it clears an earlier approval. The repo's full gate, as its
-   `AGENTS.md` defines it, must also pass at that SHA. An approval of an older
+   `AGENTS.md` defines it, must also pass at that SHA. For a visual PR,
+   `skills/visual-evidence/scripts/pr-evidence-check.sh` must print `ok` at that
+   SHA. An approval of an older
    SHA still counts when every later change is trivial and unrelated to the
    reviewed code. Examples: a docs push, or a merge of `main` with no conflict
    that changes no file in the PR. Any other push after an approval needs a new

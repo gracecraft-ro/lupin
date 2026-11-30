@@ -19,6 +19,7 @@ from pathlib import Path
 SCRIPTS = Path(__file__).resolve().parents[1] / "skills" / "visual-evidence" / "scripts"
 TOOL = SCRIPTS / "visual_evidence.py"
 RENDER = SCRIPTS / "render_stl.mjs"
+PR_CHECK = SCRIPTS / "pr-evidence-check.sh"
 WHITE = b"\xff\xff\xff"
 
 GROUND_CENTRE = (251, 250, 247)  # the renderer's ground at its centre
@@ -191,6 +192,16 @@ class VisualEvidenceTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("--crop is outside the 64x40 image", result.stderr)
         self.assertFalse(os.path.exists(out))
+
+    def test_caption_with_percent_sign_renders(self):
+        before = make_png(self.folder, "before.png", 64, 40, "red")
+        after = make_png(self.folder, "after.png", 32, 40, "blue")
+        out = os.path.join(self.folder, "pair.png")
+        result = run_tool(
+            "pair", before, after, "--caption", "Save is 50% faster", "--out", out
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(os.path.exists(out))
 
     @unittest.skipUnless(HAVE_RSVG, "needs rsvg-convert")
     def test_pair_mark_draws_on_the_after_panel_and_adds_a_legend(self):
@@ -1068,6 +1079,84 @@ class PdfTests(unittest.TestCase):
         )
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("different page counts", result.stderr)
+
+
+FAKE_GH = """#!BASH
+# Stub gh for pr-evidence-check.sh. Answers from files in FAKE_GH_DIR.
+d=$FAKE_GH_DIR
+args="$*"
+case "$args" in
+  *"pr view"*"--json body"*) cat "$d/body.txt" ;;
+  *"pr view"*) cat "$d/files.txt" ;;
+  *"/issues/"*"/comments"*) cat "$d/comments.txt" ;;
+  *"/commits/"*) cat "$d/files.txt" ;;
+  *"/pulls/"*"/commits"*) echo abc123 ;;
+  *) echo "fake gh: unexpected call: $args" >&2; exit 1 ;;
+esac
+"""
+
+UPLOAD_1 = "![A](https://github.com/user-attachments/assets/1)"
+UPLOAD_2 = "![B](https://github.com/user-attachments/assets/2)"
+
+
+@unittest.skipUnless(shutil.which("bash"), "needs bash")
+class PrEvidenceCheckTests(unittest.TestCase):
+    def setUp(self):
+        self.folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.folder)
+        stub = Path(self.folder) / "gh"
+        # The nix sandbox has no /usr/bin/env, so the shebang names bash directly.
+        stub.write_text(FAKE_GH.replace("#!BASH", "#!" + shutil.which("bash")))
+        stub.chmod(0o755)
+        self.env = {
+            **os.environ,
+            "PATH": self.folder + os.pathsep + os.environ["PATH"],
+            "FAKE_GH_DIR": self.folder,
+            "GH_TOKEN": "test-token",
+        }
+
+    def set_pr(self, files, comments, body="User impact: none.\n"):
+        for name, text in (("files.txt", files), ("comments.txt", comments), ("body.txt", body)):
+            Path(self.folder, name).write_text(text)
+
+    def check(self):
+        return subprocess.run(
+            ["bash", str(PR_CHECK), "--repo", "owner/repo", "5"],
+            capture_output=True,
+            text=True,
+            env=self.env,
+        )
+
+    def test_raw_local_picture_line_fails(self):
+        self.set_pr(
+            "src/lupin/serve.py\n",
+            f"{UPLOAD_1}\n{UPLOAD_2}\nevidence/5/before.png\n",
+        )
+        result = self.check()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("local-picture-path-not-embedded=1-line(s)", result.stdout)
+
+    def test_embedded_pictures_and_prose_names_pass(self):
+        self.set_pr(
+            "src/lupin/serve.py\n",
+            f"{UPLOAD_1}\n{UPLOAD_2}\nSee after-overview.png for the layout.\n",
+        )
+        result = self.check()
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("ok    #5 pictures=2", result.stdout)
+
+    def test_local_embed_with_no_upload_fails(self):
+        self.set_pr("src/lupin/serve.py\n", "![Before](./evidence/5/before.png)\n")
+        result = self.check()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("pictures-on-the-PR=0", result.stdout)
+        self.assertIn("local-picture-path-not-embedded=1-line(s)", result.stdout)
+
+    def test_pr_without_visual_files_is_not_checked(self):
+        self.set_pr("README.md\n", "")
+        result = self.check()
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("n/a   #5", result.stdout)
 
 
 if __name__ == "__main__":

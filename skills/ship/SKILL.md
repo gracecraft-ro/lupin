@@ -144,8 +144,16 @@ the `visual-evidence` skill. This section covers the upload steps only.
    not the fork name, unless the PR is on the fork.
 2. Open each file and check it before you comment. See section 6 of the `visual-evidence` skill.
    Attach it along with a detailed comment in GitHub on the PR and issue. Show the before
-   and after, or the new screen if there is no before. Say what to look at. Use
-   the same path in the body and in `--attach`:
+   and after, or the new screen if there is no before. Say what to look at. Embed
+   each picture in the body with the same path that `--attach` uses. Do not paste
+   a bare path line:
+
+   ```md
+   ![Before](./evidence/123/before.png)
+   ![After](./evidence/123/after.png)
+   ```
+
+   `pr-evidence-check.sh` fails a comment that keeps a local path like this.
 
 3. Attach the files and post the comment:
 
