@@ -82,18 +82,30 @@ fi
 
 # A repository with other paths passes its own --visual-glob values.
 # src/lupin/serve.py renders the lupin dashboard HTML.
-globs=('^(src/ui|src/gl|src/styles|src/components|app/|site/|site-src/|docs/mockups|src/core/export)' '\.(svelte|vue|css|scss|html)$' '^src/lupin/serve\.py$')
+# visual_evidence.py draws the pictures, so a change to it needs pictures.
+globs=('^(src/ui|src/gl|src/styles|src/components|app/|site/|site-src/|docs/mockups|src/core/export)' '\.(svelte|vue|css|scss|html)$' '^src/lupin/serve\.py$' '^skills/visual-evidence/scripts/visual_evidence\.py$')
 if [ ${#user_globs[@]} -gt 0 ]; then
   globs=("${user_globs[@]}")
 fi
 visual_re=$(printf '%s\n' "${globs[@]}" | paste -sd '|' -)
 
-# A local picture path that is not embedded: a line that is only the path, or
-# a markdown image whose target is a local path. Prose that names a file does
-# not match. A picture embedded by upload has a https URL and does not match.
+# A local picture path that is not embedded. Before these rules run, a comment
+# loses its fenced blocks, its code spans, and its http(s) URLs. Then a line
+# fails when:
+#   local_line_re  the line is only a picture file name
+#   local_dir_re   a picture file name has a directory part (any "/" before it)
+#   local_embed_re a markdown image or <img> names a picture file
+# A bare file name in prose, with no directory, passes.
 picture='[A-Za-z0-9_./~-]+[.](png|jpe?g|gif|webp|svg|mp4|mov|webm)'
 local_line_re="^[[:space:]]*([-*+>][[:space:]]+)?[\`<(]*${picture}[\`>)]*[.:]?[[:space:]]*\$"
-local_embed_re="!\\[[^]]*\\]\\([[:space:]]*${picture}[[:space:]]*\\)"
+local_dir_re='/[^/]*[.](png|jpe?g|gif|webp|svg|mp4|mov|webm)([^[:alnum:]]|$)'
+local_embed_re="(!\\[[^]]*\\]\\(|<img[^>]*src=)[[:space:]\"']*${picture}"
+
+# Print the text of one comment with the parts that are not a reference removed.
+strip_text() {
+  awk '/^[[:space:]]*(```|~~~)/ { fence = !fence; next } !fence' |
+    sed -E -e 's/(`+)[^`]*\1//g' -e "s#https?://[^[:space:]<>()\"']*##g"
+}
 
 prs=("$@")
 if [ ${#prs[@]} -eq 0 ]; then
@@ -134,13 +146,26 @@ for n in "${prs[@]}"; do
     echo "n/a   #$n (no visual files in the PR commits)"
     continue
   fi
-  comments=$(gh api --paginate "repos/$repo/issues/$n/comments" --jq '.[].body') || {
+  # Each body is read as base64 and stripped alone, so an open fence in one
+  # comment cannot hide a picture path in the next.
+  encoded=$(gh api --paginate "repos/$repo/issues/$n/comments" --jq '.[].body | @base64') || {
     echo "error #$n: cannot read the comments" >&2
     bad=1
     continue
   }
+  comments=""
+  stripped=""
+  for enc in $encoded; do
+    text=$(printf '%s' "$enc" | base64 -d) || {
+      echo "error #$n: cannot decode a comment" >&2
+      bad=1
+      continue 2
+    }
+    comments="$comments$text"$'\n'
+    stripped="$stripped$(printf '%s\n' "$text" | strip_text)"$'\n'
+  done
   cnt=$(printf '%s\n' "$comments" | grep -o 'user-attachments/assets/' | awk 'END{print NR+0}')
-  raw=$(printf '%s\n' "$comments" | grep -ciE "$local_line_re|$local_embed_re")
+  raw=$(printf '%s' "$stripped" | grep -ciE "$local_line_re|$local_dir_re|$local_embed_re")
   body=$(gh pr view "$n" --repo "$repo" --json body --jq .body) || body=""
   issue_only=$(printf '%s' "$body" | grep -ciE 'attached (in|on) the issue|issue comment')
   impact=$(printf '%s' "$body" | grep -ciE '^User impact:')

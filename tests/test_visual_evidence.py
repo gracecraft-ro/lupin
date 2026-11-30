@@ -4,6 +4,7 @@ The ffmpeg tests skip without ffmpeg and ffprobe. The render tests skip
 without node.
 """
 
+import base64
 import importlib.util
 import math
 import os
@@ -199,6 +200,22 @@ class VisualEvidenceTests(unittest.TestCase):
         out = os.path.join(self.folder, "pair.png")
         result = run_tool(
             "pair", before, after, "--caption", "Save is 50% faster", "--out", out
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(os.path.exists(out))
+
+    def test_sheet_label_with_percent_sign_renders(self):
+        before = make_png(self.folder, "before.png", 60, 40, "gray")
+        after = make_png(self.folder, "after.png", 60, 40, "blue")
+        out = os.path.join(self.folder, "sheet.png")
+        result = run_tool(
+            "sheet",
+            f"{before}=Save 50% faster",
+            after,
+            "--title",
+            "Part",
+            "--out",
+            out,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(os.path.exists(out))
@@ -1086,6 +1103,7 @@ FAKE_GH = """#!BASH
 d=$FAKE_GH_DIR
 args="$*"
 case "$args" in
+  *"pr view"*"--json reviews"*) cat "$d/review.txt" ;;
   *"pr view"*"--json body"*) cat "$d/body.txt" ;;
   *"pr view"*) cat "$d/files.txt" ;;
   *"/issues/"*"/comments"*) cat "$d/comments.txt" ;;
@@ -1100,23 +1118,32 @@ UPLOAD_2 = "![B](https://github.com/user-attachments/assets/2)"
 
 
 @unittest.skipUnless(shutil.which("bash"), "needs bash")
+def make_fake_gh(testcase):
+    """Return a folder that holds a stub gh, and the environment that finds it."""
+    folder = tempfile.mkdtemp()
+    testcase.addCleanup(shutil.rmtree, folder)
+    stub = Path(folder) / "gh"
+    # The nix sandbox has no /usr/bin/env, so the shebang names bash directly.
+    stub.write_text(FAKE_GH.replace("#!BASH", "#!" + shutil.which("bash")))
+    stub.chmod(0o755)
+    env = {
+        **os.environ,
+        "PATH": folder + os.pathsep + os.environ["PATH"],
+        "FAKE_GH_DIR": folder,
+        "GH_TOKEN": "test-token",
+    }
+    return folder, env
+
+
 class PrEvidenceCheckTests(unittest.TestCase):
     def setUp(self):
-        self.folder = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, self.folder)
-        stub = Path(self.folder) / "gh"
-        # The nix sandbox has no /usr/bin/env, so the shebang names bash directly.
-        stub.write_text(FAKE_GH.replace("#!BASH", "#!" + shutil.which("bash")))
-        stub.chmod(0o755)
-        self.env = {
-            **os.environ,
-            "PATH": self.folder + os.pathsep + os.environ["PATH"],
-            "FAKE_GH_DIR": self.folder,
-            "GH_TOKEN": "test-token",
-        }
+        self.folder, self.env = make_fake_gh(self)
 
     def set_pr(self, files, comments, body="User impact: none.\n"):
-        for name, text in (("files.txt", files), ("comments.txt", comments), ("body.txt", body)):
+        # The script reads each comment as base64, so each body is encoded alone.
+        bodies = [comments] if isinstance(comments, str) else comments
+        encoded = "".join(base64.b64encode(c.encode()).decode() + "\n" for c in bodies if c)
+        for name, text in (("files.txt", files), ("comments.txt", encoded), ("body.txt", body)):
             Path(self.folder, name).write_text(text)
 
     def check(self):
@@ -1157,6 +1184,97 @@ class PrEvidenceCheckTests(unittest.TestCase):
         result = self.check()
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertIn("n/a   #5", result.stdout)
+
+    def test_each_raw_picture_form_fails(self):
+        forms = [
+            "evidence/5/before.png",
+            "Before: ./evidence/5/before.png",
+            "**evidence/5/before.png**",
+            '<img src="./evidence/5/before.png">',
+            '![Before](./evidence/5/before.png "Before")',
+            "![Before](./my shots/before.png)",
+            "[before](./evidence/5/before.png)",
+            "before.png",
+            "![Before](before.png)",
+        ]
+        for form in forms:
+            with self.subTest(form=form):
+                self.set_pr("src/lupin/serve.py\n", f"{UPLOAD_1}\n{UPLOAD_2}\n{form}\n")
+                result = self.check()
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn("local-picture-path-not-embedded=1-line(s)", result.stdout)
+
+    def test_code_fences_code_spans_and_hosted_urls_pass(self):
+        comment = (
+            "Syntax: `![before](./evidence/123/before.png)`\n\n"
+            "```\n![Before](./evidence/5/before.png)\n```\n\n"
+            "![Hosted](https://example.com/shots/before.png)\n"
+            f"{UPLOAD_1}\n{UPLOAD_2}\n"
+        )
+        self.set_pr("src/lupin/serve.py\n", comment)
+        result = self.check()
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("ok    #5 pictures=2", result.stdout)
+
+    def test_open_fence_in_one_comment_does_not_hide_the_next(self):
+        self.set_pr(
+            "src/lupin/serve.py\n",
+            ["```\nnot closed", f"{UPLOAD_1}\n{UPLOAD_2}\n![Before](./evidence/5/before.png)\n"],
+        )
+        result = self.check()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("local-picture-path-not-embedded=1-line(s)", result.stdout)
+
+
+REVIEW_LINT = SCRIPTS.parents[1] / "code-review" / "scripts" / "review-lint.sh"
+REVIEW_BODY = (
+    "Round 1. LEVEL: size-s. Target: owner/repo PR #5 at abc123\n"
+    "Summary: The change is small.\n"
+    "Model: claude-haiku-5-5\n"
+    "Verdict: Approved.\n"
+    "Probe: grep -rn foo found no hits.\n"
+    "Callers checked: grep found none.\n"
+    "Not checked: nothing.\n"
+)
+
+
+class ReviewLintTests(unittest.TestCase):
+    def setUp(self):
+        self.folder, self.env = make_fake_gh(self)
+        Path(self.folder, "files.txt").write_text("src/lupin/serve.py\n")
+        Path(self.folder, "body.txt").write_text("User impact: none.\n")
+        Path(self.folder, "review.txt").write_text("APPROVED\n" + REVIEW_BODY)
+
+    def lint(self):
+        return subprocess.run(
+            ["bash", str(REVIEW_LINT), "--repo", "owner/repo", "5"],
+            capture_output=True,
+            text=True,
+            env=self.env,
+        )
+
+    def test_approval_passes_when_the_evidence_check_passes(self):
+        Path(self.folder, "comments.txt").write_text(
+            base64.b64encode(f"{UPLOAD_1}\n{UPLOAD_2}\n".encode()).decode() + "\n"
+        )
+        result = self.lint()
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("ok   visual evidence check", result.stdout)
+
+    def test_approval_fails_when_the_evidence_check_fails(self):
+        Path(self.folder, "comments.txt").write_text(
+            base64.b64encode(f"{UPLOAD_1}\n{UPLOAD_2}\nevidence/5/before.png\n".encode()).decode()
+            + "\n"
+        )
+        result = self.lint()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("FAIL visual evidence check", result.stdout)
+
+    def test_approval_fails_when_the_comments_cannot_be_read(self):
+        # No comments.txt: the stub's cat fails, as a failed gh read would.
+        result = self.lint()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("FAIL visual evidence check", result.stdout)
 
 
 if __name__ == "__main__":
