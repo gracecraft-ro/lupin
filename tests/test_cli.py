@@ -1180,6 +1180,54 @@ def test_quota_plain_output_shows_open_claude_window_when_its_weekly_row_is_open
     assert not any("BLOCKED" in line for line in lines)
 
 
+def _blocked_claude_quota():
+    now_ms = time.time() * 1000
+    claude = [
+        {"provider": "claude", "duration": quota.QuotaDuration.FIVE_HOURS, "used_pct": 8,
+         "resets_at": now_ms + 2 * 3_600_000},
+        {"provider": "claude", "duration": quota.QuotaDuration.WEEKLY, "used_pct": 1,
+         "resets_at": now_ms + 7 * 24 * 3_600_000 - 3_600_000},
+    ]
+    openai = [
+        {"provider": "openai", "duration": quota.QuotaDuration.FIVE_HOURS, "used_pct": 10,
+         "resets_at": now_ms + 2 * 3_600_000},
+    ]
+    return {
+        "claude": {"rows": claude, "fetched_at": None, "fetched_by": "jesus"},
+        "openai": {"rows": openai, "fetched_at": None, "fetched_by": "jesus"},
+    }
+
+
+def test_quota_plain_output_gives_the_reason_for_a_blocked_provider(monkeypatch, capsys):
+    monkeypatch.setattr(cli, "_fleet_connection", lambda args: {})
+    monkeypatch.setattr(cli.quota_cache, "refresh_snapshot", lambda **connection: _blocked_claude_quota())
+    monkeypatch.setattr(cli.usage_cache, "refresh_snapshot", lambda **connection: {})
+
+    assert cli.main(["quota"]) == 0
+
+    lines = capsys.readouterr().out.splitlines()
+    assert "claude accounts: 0 open, 1 blocked, 0 unknown -- provider BLOCKED" in lines
+    assert any(
+        line.startswith("  blocked by: 7 days: 1.00% used, over the 0.54% pace target")
+        for line in lines
+    )
+    assert not any(line.startswith("openai") and "blocked by" in line for line in lines)
+
+
+def test_quota_json_gives_block_reasons_for_each_provider(monkeypatch, capsys):
+    monkeypatch.setattr(cli, "_fleet_connection", lambda args: {})
+    monkeypatch.setattr(cli.quota_cache, "refresh_snapshot", lambda **connection: _blocked_claude_quota())
+    monkeypatch.setattr(cli.usage_cache, "refresh_snapshot", lambda **connection: {})
+
+    assert cli.main(["quota", "--json"]) == 0
+
+    out = json.loads(capsys.readouterr().out)
+    assert out["openai"]["block_reasons"] == []
+    [blocked] = out["claude"]["block_reasons"]
+    assert blocked["account"] is None
+    assert blocked["reasons"][0].startswith("7 days: 1.00% used, over the 0.54% pace target")
+
+
 def test_quota_plain_output_counts_account_note_as_unknown(monkeypatch, capsys):
     rows = [
         {"provider": "openai", "account": "plus", "duration": quota.QuotaDuration.MONTHLY,

@@ -880,6 +880,25 @@ def _ago(fetched_at: str | None) -> str:
     return f"{minutes // 60}h ago"
 
 
+def _rows_by_account(rows: list[dict]) -> dict[str | None, list[dict]]:
+    accounts: dict[str | None, list[dict]] = {}
+    for row in rows:
+        accounts.setdefault(row.get("account"), []).append(row)
+    return accounts
+
+
+def _blocked_accounts(
+    accounts: dict[str | None, list[dict]], provider: str, now_ms: float
+) -> list[dict]:
+    """Each blocked account with its reasons, from the rules `account_state()` uses."""
+    found = []
+    for account, rows in accounts.items():
+        reasons = pace.block_reasons(rows, provider, now_ms)
+        if reasons:
+            found.append({"account": account, "reasons": reasons})
+    return found
+
+
 def _cmd_quota(args: argparse.Namespace) -> int:
     """Publish quota and this machine's 7-day totals, then print shared quota."""
     connection = _fleet_connection(args)
@@ -889,13 +908,21 @@ def _cmd_quota(args: argparse.Namespace) -> int:
         _print_auth_failed(exc, "the quota refresh", fleet=True)
         return 3
     usage_cache.refresh_snapshot(**connection)
+    now_ms = time.time() * 1000
     if args.json:
-        print(json.dumps(merged))
+        print(json.dumps({
+            provider: {
+                **entry,
+                "block_reasons": _blocked_accounts(
+                    _rows_by_account(entry.get("rows", [])), provider, now_ms
+                ),
+            }
+            for provider, entry in merged.items()
+        }))
         return 0
     if not merged:
         print("no quota data available yet -- run this on a machine with real provider credentials")
         return 0
-    now_ms = time.time() * 1000
     for provider in sorted(merged):
         entry = merged[provider]
         rows = entry.get("rows", [])
@@ -908,13 +935,15 @@ def _cmd_quota(args: argparse.Namespace) -> int:
         if not status_rows:
             print(f"{provider}: no quota data cached yet")
             continue
-        accounts: dict[str | None, list[dict]] = {}
-        for row in status_rows:
-            accounts.setdefault(row.get("account"), []).append(row)
+        accounts = _rows_by_account(status_rows)
         states = [pace.account_state(rows, provider, now_ms) for rows in accounts.values()]
         open_count, blocked_count, unknown_count = states.count("open"), states.count("blocked"), states.count("unknown")
         verdict = "usable" if open_count else "BLOCKED" if blocked_count else "unknown"
         print(f"{provider} accounts: {open_count} open, {blocked_count} blocked, {unknown_count} unknown -- provider {verdict}")
+        for blocked in _blocked_accounts(accounts, provider, now_ms):
+            prefix = f"{blocked['account']}: " if blocked["account"] else ""
+            for reason in blocked["reasons"]:
+                print(f"  blocked by: {prefix}{reason}")
         age = _ago(entry.get("fetched_at"))
         fetched_by = entry.get("fetched_by", "-")
         for row in real_rows:

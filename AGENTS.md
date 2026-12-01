@@ -404,6 +404,20 @@ Examples: "OpenCode Go API key expired" and "no OpenCode Go API key available".
 `lupin quota` shows the note in plain output and in `--json`. It does not
 publish a provider that has only notes.
 
+`lupin quota` gives the reason for each blocked account. Plain output prints
+`blocked by:` lines under the provider line. `--json` gives the same reasons in
+`block_reasons`, with one entry for each blocked login. The provider does not
+send a reason; Lupin sets every block with its own rules. An account is blocked
+when one of these is true:
+
+- A window is at 100% or more.
+- A window is at 95% or more, with 3 hours or more to reset.
+- The provider has a weekly target (Claude by default), and its 7-day window is
+  over its pace target or has no reset time, or the account has no 7-day row.
+
+Each window that blocks prints its own reason line, with the window name. A
+window that does not block also shows `BLOCKED`, but has no reason line.
+
 A provider can have more than one login, for example a free and a paid OpenAI
 account. `omp usage` reports each login. When a provider has more than one
 login, Lupin adds an account label. The label is the plan name (`free`, `plus`).
