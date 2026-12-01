@@ -27,7 +27,7 @@ _TIERS = {
     }
 }
 
-_BMO_PICK = {"model": "bmo:qwen3.8-flash-next", "effort": "low"}
+_BMO_PICK = {"tier": "tier0", "model": "bmo:qwen3.8-flash-next", "effort": "low"}
 
 
 def test_bmo_pick_with_free_slot_acquires_immediately(redis_port, flush_redis):
@@ -100,7 +100,7 @@ def test_non_bmo_pick_passes_through_with_no_redis_call(monkeypatch):
     result = free_gate.gate("coding", "size-m", "me", inline=True, tiers=_TIERS, quota_rows=[])
 
     assert result == {
-        "pick": {"model": "sonnet", "effort": "medium"},
+        "pick": {"tier": "tier1", "model": "sonnet", "effort": "medium"},
         "bmo_acquired": False,
         "lease": None,
     }

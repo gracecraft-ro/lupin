@@ -2888,6 +2888,72 @@ def test_do_post_quest_stop_unknown_id_errors_without_redirect(redis_port, flush
     handler.reply.assert_called_once()
 
 
+def test_do_post_quest_start_label_failure_shows_error_page_and_claims_nothing(
+    redis_port, flush_redis, monkeypatch
+):
+    locate_table = {
+        11: ("repo-a", "acme/repo-a", _issue_json(11)),
+        12: ("repo-a", "acme/repo-a", _issue_json(12)),
+    }
+    monkeypatch.setattr(quest, "_locate_issue", _fake_locate(locate_table))
+    monkeypatch.setattr(
+        quest.roadmap, "cached_dependency_dag", lambda repos, code_dir: {"repos": {}}
+    )
+    monkeypatch.setattr(quest.place_mod, "place", lambda task, connection, **_: {"pick": "jesus"})
+    monkeypatch.setattr(serve, "enabled_repos", lambda: ["repo-a"])
+
+    def fail_second_label(target):
+        if target == "acme/repo-a#12":
+            raise claim_labels.GitHubAPIError(403, "write denied")
+
+    monkeypatch.setattr(claim_labels, "add_claimed_label", fail_second_label)
+
+    handler = _quest_handler(redis_port)
+    _post_body(handler, "/quest/start", {"repo": "repo-a", "issue": ["11", "12"]})
+
+    handler.do_POST()
+
+    handler.redirect.assert_not_called()
+    body, status = handler.reply.call_args[0]
+    assert status == 502
+    assert b"could not sync the" in body
+    assert b"acme/repo-a#12" in body
+    assert claims.claims_for(["acme/repo-a"], **_kw(redis_port)) == {}
+
+
+def test_do_post_quest_stop_label_failure_shows_error_page_and_releases_claims(
+    redis_port, flush_redis, monkeypatch
+):
+    locate_table = {
+        21: ("repo-a", "acme/repo-a", _issue_json(21)),
+        22: ("repo-a", "acme/repo-a", _issue_json(22)),
+    }
+    monkeypatch.setattr(quest, "_locate_issue", _fake_locate(locate_table))
+    monkeypatch.setattr(
+        quest.roadmap, "cached_dependency_dag", lambda repos, code_dir: {"repos": {}}
+    )
+    monkeypatch.setattr(quest.place_mod, "place", lambda task, connection, **_: {"pick": "jesus"})
+    started = quest.start([21, 22], ["repo-a"], connection=_kw(redis_port))
+
+    def fail_label(target):
+        raise claim_labels.GitHubAPIError(403, "write denied")
+
+    monkeypatch.setattr(claim_labels, "remove_claimed_label", fail_label)
+
+    handler = _quest_handler(redis_port)
+    _post_body(handler, "/quest/stop", {"id": started["id"], "repo": "repo-a"})
+
+    handler.do_POST()
+
+    handler.redirect.assert_not_called()
+    body, status = handler.reply.call_args[0]
+    assert status == 502
+    assert b"GitHub labels did not sync" in body
+    assert b"lupin reconcile" in body
+    assert quest.read_quest(started["id"], _kw(redis_port)) is None
+    assert claims.claims_for(["acme/repo-a"], **_kw(redis_port)) == {}
+
+
 def _raw_post(port: int, path: str, headers: dict, body: bytes) -> bytes:
     """Send a hand-built POST request over a real socket -- `urllib` would
     always compute a correct, numeric `Content-Length` and a valid utf-8
@@ -6398,7 +6464,7 @@ def test_debrief_page_for_a_worker_debrief_that_is_not_published_is_404(tmp_path
     assert handler.reply.call_args.args[1] == 404
 
 
-def test_debrief_index_labels_a_quiet_debrief_as_no_changes_not_as_missing_a_digest(tmp_path, monkeypatch, redis_port, flush_redis):
+def test_debrief_index_labels_a_quiet_debrief_as_no_summary_not_as_missing_a_digest(tmp_path, monkeypatch, redis_port, flush_redis):
     from lupin import digest as digest_mod
 
     monkeypatch.setattr(serve, "STATE_DIR", str(tmp_path))
@@ -6414,8 +6480,8 @@ def test_debrief_index_labels_a_quiet_debrief_as_no_changes_not_as_missing_a_dig
 
     index_body = index.reply.call_args.args[0].decode()
     page_body = page.reply.call_args.args[0].decode()
-    assert "no changes" in index_body and "no digest" not in index_body
-    assert "Nothing changed in this period" in page_body
+    assert "no summary for this period" in index_body and "no digest" not in index_body
+    assert "No summary for this period." in page_body
 
 
 def test_debrief_index_feed_shows_digest_lines_and_at_most_three_pictures(tmp_path, monkeypatch, redis_port, flush_redis):
