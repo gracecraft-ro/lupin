@@ -71,9 +71,14 @@ Add `--json` for a JSON object. A deferred route includes `reason` and
 
 `pr-status` shows up to 100 open pull requests from one GitHub request. It
 shows merge state, checks, reviews, approval, claims, comments, descriptions,
-and requested reviewers. It does not fetch more than 100 comments or reviews
-per pull request. If Redis cannot provide claims, the claim column says
-`unknown` and the command prints a warning.
+and requested reviewers. The first line counts the conflicting pull requests
+and names them. If GitHub reports `mergeable` as UNKNOWN, Lupin asks again, up
+to 3 tries in all, 5 seconds apart. Comments that start with `Loop:` are not
+counted or shown. Each pull request shows its newest 5 other comments, oldest
+first, and says how many older ones were cut. `--json` has the same data, with
+a `conflicts` list. It does not fetch more than 100 comments or reviews per
+pull request. If Redis cannot provide claims, the claim column says `unknown`
+and the command prints a warning.
 
 `ledger append` stores an event in Redis with the time and host. Repeat
 `--child` for each split issue. Repeat a list option, such as `--highlights`,
@@ -243,10 +248,18 @@ request that waits for a person to merge it still counts. So `--every` keeps
 running while a repo has work. If Redis denies a claim read, each issue counts
 as not claimed and the event says `claims: unreadable`. If Lupin cannot read a
 count, work left is unknown. Rules 2 and 4 then do not apply, and `--every`
-does not stop. The shared GitHub cache key `open-prs` holds the PR count.
-Only `supervise` fills this cache. Other machines can read the count until
-it expires. If no count is cached or it has expired, they cannot refresh it
+does not stop. The shared GitHub cache key `open-prs` holds the PR list.
+Only `supervise` fills this cache. Other machines can read the list until
+it expires. If no list is cached or it has expired, they cannot refresh it
 while the pinned cache machine is online but not running `supervise`.
+
+Each pass summary also names the open pull requests that conflict, as
+`conflicts: N (#a, #b)`. This changes no verdict and sends no nudge. On a cache
+miss, Lupin asks GitHub again while `mergeable` is UNKNOWN, up to 3 tries in
+all, 5 seconds apart. Another caller that waits for the same fetch waits up to
+190 seconds, so it reuses that result. A cache hit does not ask again. A PR still
+UNKNOWN after 3 tries is not counted as conflicting. A cached UNKNOWN stays until
+the cache expires, 300 seconds at most.
 
 The nudge starts with `Supervisor:` and goes to the loop's pane. A loop with
 no pane ID gets no nudge. Before sending, Lupin takes the loop lock without

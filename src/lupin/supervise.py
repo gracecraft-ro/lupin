@@ -28,7 +28,7 @@ from typing import Callable
 
 import redis
 
-from . import claims, gh_cache, ledger, loop_runtime, roadmap, roadmap_cli
+from . import claims, gh_cache, ledger, loop_runtime, pr_status, roadmap, roadmap_cli
 from .slots import CoordinatorUnreachable
 from .slots_redis import CoordinatorAuthFailed, _auth_failed
 
@@ -189,7 +189,7 @@ def run_pass(
     read_pane: Callable[[dict], str | None],
     read_handoff: Callable[[dict], str],
     repo_name: Callable[[str], str | None],
-    work_left: Callable[[str, str], tuple[int | None, list[str]]],
+    work_left: Callable[[str, str], tuple[int | None, list[str], list[int] | None]],
     recent_events: Callable[[str], list[dict] | None],
     send_nudge: Callable[[dict, str], None],
     lock_loop: Callable[[str], Callable[[], None] | None],
@@ -202,7 +202,7 @@ def run_pass(
 ) -> dict:
     """Check each loop once. Return a report. Never raises for a failed nudge.
 
-    `work_left` returns (count or None, notes for the event).
+    `work_left` returns (count or None, notes for the event, conflicting PR numbers or None).
     `lock_loop` returns a release function, or None when `lupin stop` holds the loop.
     Under that lock, `read_metadata` must still show the loop running in the same pane,
     and `read_agent` (the Herdr state of the pane now) must be `idle` or `done`.
@@ -213,6 +213,7 @@ def run_pass(
     names: dict[str, str | None] = {}
     work: dict[str, int | None] = {}
     notes: dict[str, list[str]] = {}
+    conflicts: dict[str, list[int] | None] = {}
     events: dict[str, list[dict] | None] = {}
     rows = []
     for loop in list_loops():
@@ -221,7 +222,9 @@ def run_pass(
         if base not in names:
             names[base] = repo_name(base)
             full_name = names[base]
-            work[base], notes[base] = work_left(full_name, base) if full_name else (None, [])
+            work[base], notes[base], conflicts[base] = (
+                work_left(full_name, base) if full_name else (None, [], None)
+            )
             events[base] = recent_events(full_name) if full_name else None
         state = loop.get("state", "unknown")
         pane = read_pane(loop)
@@ -277,7 +280,10 @@ def run_pass(
         event = {
             "event": "supervise",
             "status": status,
-            "summary": f"{len(mine)} loop(s) checked; work left: {left}",
+            "summary": (
+                f"{len(mine)} loop(s) checked; work left: {left}; "
+                f"{pr_status.conflict_text(conflicts[base])}"
+            ),
             "highlights": [
                 f"{row['repo']}: state={row['state']}, unit={row['unit']}, "
                 f"verdict={row['verdict']}, nudge={row['nudge']}"
@@ -295,7 +301,10 @@ def run_pass(
             except CoordinatorUnreachable:
                 ledger_unreachable = True
                 written = "redis-unavailable"
-        repos[base] = {"name": full_name, "work_left": work[base], "event": event, "ledger": written}
+        repos[base] = {
+            "name": full_name, "work_left": work[base], "conflicts": conflicts[base],
+            "event": event, "ledger": written,
+        }
 
     report = {
         "loops": [
@@ -329,7 +338,10 @@ def _print_text(report: dict) -> None:
         repo = row.get("repo") or "unknown"
         print(f"{repo}: pane={pane} state={row['state']} unsupervised")
     for base, value in report["repos"].items():
-        print(f"{base}: {value['event']['status']}, ledger {value['ledger']}")
+        print(
+            f"{base}: {value['event']['status']}, "
+            f"{pr_status.conflict_text(value['conflicts'])}, ledger {value['ledger']}"
+        )
 
 
 def _lock_pass(state_path: Path) -> Callable[[], None] | None:
@@ -526,29 +538,39 @@ class _ClaimsUnknown(Exception):
     """Claims could not be read for a reason other than a missing permission."""
 
 
-def _open_prs(connection: dict, base: str) -> int | None:
-    """Count open pull requests that are not drafts, through the shared `gh` cache."""
+def _open_prs(connection: dict, base: str) -> list | None:
+    """Open pull requests, through the shared `gh` cache. None when unreadable.
+
+    A cache miss retries while `mergeable` is UNKNOWN. A cache hit never retries.
+    """
     path = str(loop_runtime.CODE_DIR / base)
     owner, name, error = roadmap._repo_identity(path)
     if error or not owner or not name:
         return None
     data, error = gh_cache.cached_gh_json(
         owner, name, "open-prs",
-        lambda: roadmap._run_json(
-            ["gh", "pr", "list", "--state", "open", "--limit", "200", "--json", "number,isDraft"],
+        lambda: pr_status.settle_merge(lambda: roadmap._run_json(
+            ["gh", "pr", "list", "--state", "open", "--limit", "200", "--json",
+             pr_status.SUPERVISE_FIELDS],
             path,
-        ),
+        )),
         connection=connection,
+        # Waiters must outlast the retries, and the lock must outlast the fetch.
+        lock_wait=pr_status.MERGE_BUDGET_S,
+        lock_ttl=pr_status.MERGE_BUDGET_S + 10,
     )
     if error or not isinstance(data, list):
         return None
-    return sum(1 for pr in data if isinstance(pr, dict) and not pr.get("isDraft"))
+    return data
 
 
-def _work_left(connection: dict, full_name: str, base: str) -> tuple[int | None, list[str]]:
+def _work_left(
+    connection: dict, full_name: str, base: str,
+) -> tuple[int | None, list[str], list[int] | None]:
     """Ready issues (open, not claimed, not blocked) plus open pull requests that are not drafts.
 
-    Returns (None, notes) when either count cannot be read.
+    The third item lists the open pull requests that conflict. It is None when
+    the pull requests cannot be read. A count that cannot be read gives None.
     """
     notes: list[str] = []
 
@@ -574,14 +596,17 @@ def _work_left(connection: dict, full_name: str, base: str) -> tuple[int | None,
     except CoordinatorAuthFailed:
         raise
     except Exception:  # noqa: BLE001 - a failed read means "not known", not a crash
-        return None, notes
+        return None, notes, None
     nodes = model["repos"].get(base, [])
     if not nodes and model["warnings"]:
-        return None, notes
+        return None, notes, None
     prs = _open_prs(connection, base)
     if prs is None:
-        return None, notes + ["pull requests: unreadable"]
-    return sum(1 for node in nodes if node["status"] == "ready") + prs, notes
+        return None, notes + ["pull requests: unreadable"], None
+    open_prs = [pr for pr in prs if isinstance(pr, dict)]
+    open_pulls = sum(1 for pr in open_prs if not pr.get("isDraft"))
+    count = sum(1 for node in nodes if node["status"] == "ready") + open_pulls
+    return count, notes, pr_status.conflicting_numbers(open_prs)
 
 
 def _recent_events(connection: dict, full_name: str) -> list[dict] | None:
