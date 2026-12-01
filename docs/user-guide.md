@@ -508,6 +508,11 @@ the loop state directory. `.loop/loop-state.json` becomes `<repo>.json`, and
 keeps its earlier copy. The next `run` prompt names each copy that exists. Git
 deletes the other ignored files in the worktree, and Lupin does not keep them.
 
+If `.loop/loop-state.json` is a JSON array, the `<repo>.json` copy keeps only its
+last 100 entries. The worktree file is not changed. Other content, and an array
+that cannot be trimmed, is copied as it is. The next `run` prompt says to read
+only the last 50 entries of that copy.
+
 After removal, `stop` runs `git branch -d` on the run branch. Git refuses when
 the checkout HEAD does not contain the branch tip. The branch then stays, and
 `stop` prints its name. Delete it by hand after its work is merged. `git -C
