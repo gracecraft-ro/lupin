@@ -141,7 +141,8 @@ this skill's folder. In the lupin repo it is `skills/visual-evidence`. Run the
 examples from the repo root, in the repo's dev shell (`nix develop -c`). The
 shell has ffmpeg, ffprobe, node, fontconfig (fc-match), the DejaVu faces, rsvg-convert (librsvg), and pdftoppm (poppler).
 
-Each command prints one line: `wrote PATH WIDTHxHEIGHT bytes=N`. Open the file
+Each command prints one line: `wrote PATH WIDTHxHEIGHT bytes=N`. `pair` prints
+a second line (see below). Open the file
 and check it. The scripts do not judge the picture. Then attach the file to the
 pull request (section 7).
 
@@ -200,6 +201,13 @@ a `.ttf` path.
 
 Each panel keeps its own size. The shorter one gets space below it, so nothing
 is scaled. The panels sit 32 px apart.
+
+`pair` always shows how many pixels differ, below the panels. It also prints
+`pixel_diff=P% differing=N compared=M`.
+
+- It compares the input images after `--crop`. Any change in red, green, or
+  blue counts. It ignores transparency.
+- Different sizes align at the top left. A pixel in only one image differs.
 
 For a close-up of a small area, add `--crop`. It takes `W:H:X:Y` in px, counted
 from the top-left corner, and applies the same crop to both panels:

@@ -123,6 +123,128 @@ class WrapTests(unittest.TestCase):
 
 
 @unittest.skipUnless(HAVE_FFMPEG, "needs ffmpeg and ffprobe")
+class PixelDiffTests(unittest.TestCase):
+    def test_percent_never_rounds_to_none_or_all(self):
+        self.assertEqual(ve.format_percent(0, 10**7), "0.00%")
+        self.assertEqual(ve.format_percent(1, 10**7), "<0.01%")
+        self.assertEqual(ve.format_percent(1234, 10000), "12.34%")
+        self.assertEqual(ve.format_percent(10**7 - 1, 10**7), ">99.99%")
+        self.assertEqual(ve.format_percent(10, 10), "100.00%")
+
+    def test_one_changed_channel_counts_one_pixel(self):
+        for channel in range(3):
+            changed = bytearray(12)
+            changed[3 + channel] = 1
+            self.assertEqual(
+                ve.pixel_diff((bytes(12), 2, 2), (bytes(changed), 2, 2)), (1, 4)
+            )
+
+    def test_area_in_neither_image_is_not_counted(self):
+        # 4 x 1 and 1 x 3 share 1 pixel. The union holds 6, not the 12 of a 4 x 3 box.
+        self.assertEqual(ve.pixel_diff((bytes(12), 4, 1), (bytes(9), 1, 3)), (5, 6))
+
+
+def diff_width(folder, percent):
+    """Canvas width when the difference line is wider than the panels."""
+    face = ve.font_file(ve.FONTS["label"])
+    line = f"{percent} of pixels differ"
+    return ve.ink_width(line, face, ve.LABEL_PX, folder) + ve.PAD + 2 * ve.MARGIN
+
+
+@unittest.skipUnless(HAVE_FFMPEG, "needs ffmpeg and ffprobe")
+class PairDiffTests(unittest.TestCase):
+    def setUp(self):
+        self.folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.folder)
+        self.out = os.path.join(self.folder, "pair.png")
+
+    def image(self, name, size, box=None):
+        """A white PNG, with an optional black box given as (x, y, width, height)."""
+        path = make_png(self.folder, name, *size, "white")
+        if box:
+            x, y, w, h = box
+            boxed = os.path.join(self.folder, "boxed-" + name)
+            subprocess.run(
+                ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", path, "-vf",
+                 f"format=rgb24,drawbox=x={x}:y={y}:w={w}:h={h}:color=black:t=fill",
+                 "-frames:v", "1", boxed],
+                check=True,
+            )
+            return boxed
+        return path
+
+    def diff_line(self, before, after, *extra):
+        result = run_tool(
+            "pair", before, after, "--caption", "OK", *extra, "--out", self.out
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        wrote, diff = result.stdout.splitlines()
+        self.assertRegex(wrote, r"^wrote .+ \d+x\d+ bytes=\d+$")
+        return diff
+
+    def test_identical_images(self):
+        image = self.image("a.png", (40, 20))
+        self.assertEqual(
+            self.diff_line(image, image), "pixel_diff=0.00% differing=0 compared=800"
+        )
+
+    def test_partial_difference(self):
+        before = self.image("a.png", (40, 20))
+        after = self.image("b.png", (40, 20), (0, 0, 10, 10))
+        self.assertEqual(
+            self.diff_line(before, after),
+            "pixel_diff=12.50% differing=100 compared=800",
+        )
+
+    def test_different_sizes(self):
+        before = self.image("a.png", (40, 20))
+        after = self.image("b.png", (20, 40))
+        # Union: 800 + 800 - 400 = 1200. The 800 px outside the shared square differ.
+        self.assertEqual(
+            self.diff_line(before, after),
+            "pixel_diff=66.67% differing=800 compared=1200",
+        )
+
+    def test_crop_limits_the_comparison(self):
+        before = self.image("a.png", (40, 20))
+        after = self.image("b.png", (40, 20), (0, 0, 10, 10))
+        self.assertEqual(
+            self.diff_line(before, after, "--crop", "10:10:20:5"),
+            "pixel_diff=0.00% differing=0 compared=100",
+        )
+        # An odd offset: columns 9 to 18 hold one changed column.
+        self.assertEqual(
+            self.diff_line(before, after, "--crop", "10:10:9:0"),
+            "pixel_diff=10.00% differing=10 compared=100",
+        )
+
+    def test_tiny_difference(self):
+        before = self.image("a.png", (400, 300))
+        after = self.image("b.png", (400, 300), (7, 7, 1, 1))
+        self.assertEqual(
+            self.diff_line(before, after),
+            "pixel_diff=<0.01% differing=1 compared=120000",
+        )
+
+    def test_line_is_drawn_below_narrow_panels_without_clipping(self):
+        image = self.image("a.png", (10, 20))
+        self.diff_line(image, image)
+        width, height, rows = decode_rgb(self.out)
+        # The line is wider than the 56 px panel row, so the picture grows.
+        self.assertGreater(width, 56 + 48)
+        # Content starts at y 84. Label strip 40 and frame 22: the line strip starts at y 146.
+        strip = rows[146 : height - 24]
+        self.assertEqual(len(strip), 40)
+        ground = bytes(pixel(rows, 0, 0))
+        inked = [
+            x for row in strip for x in range(width) if bytes(pixel([row], x, 0)) != ground
+        ]
+        self.assertGreater(len(inked), 100)
+        self.assertGreaterEqual(min(inked), 24)
+        self.assertLess(max(inked), width - 24)
+
+
+@unittest.skipUnless(HAVE_FFMPEG, "needs ffmpeg and ffprobe")
 class VisualEvidenceTests(unittest.TestCase):
     def setUp(self):
         self.folder = tempfile.mkdtemp()
@@ -134,11 +256,12 @@ class VisualEvidenceTests(unittest.TestCase):
         out = os.path.join(self.folder, "pair.png")
         result = run_tool("pair", before, after, "--caption", "OK", "--out", out)
         self.assertEqual(result.returncode, 0, result.stderr)
-        # Panels framed: 66 and 34 px, 32 px apart: 132. Canvas margin 24 each side: 180.
+        # Panels framed: 66 and 34 px, 32 px apart: 132. The difference line is wider,
+        # so it sets the width.
         # Caption at y 24, one 34 px line, 26 px gap: the content starts at y 84.
         # Label strip 40 px (24 px label, 8 px pad each side), then the 42 px frame: 82.
-        # Bottom margin 24: 84 + 82 + 24 = 190.
-        self.assertEqual(ve.probe(out), (180, 190))
+        # Difference line strip 40 px. Bottom margin 24: 84 + 82 + 40 + 24 = 230.
+        self.assertEqual(ve.probe(out), (diff_width(self.folder, "100.00%"), 230))
 
     def test_pair_title_sits_above_caption(self):
         before = make_png(self.folder, "before.png", 64, 40, "red")
@@ -149,8 +272,8 @@ class VisualEvidenceTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         # Title 44 px, hairline, 14 px gaps: 24 + 44 + 14 + 1 + 14 = 97. Caption at y 97, 34 px line,
-        # 26 px gap: content starts at y 157. Row 82. Bottom margin 24: 157 + 82 + 24 = 263.
-        self.assertEqual(ve.probe(out), (180, 263))
+        # 26 px gap: content starts at y 157. Row 82, difference line 40, bottom margin 24: 303.
+        self.assertEqual(ve.probe(out), (diff_width(self.folder, "100.00%"), 303))
 
     def test_pair_crop_takes_the_same_region_from_both_panels(self):
         before = make_png(self.folder, "before.png", 64, 40, "red")
@@ -168,10 +291,10 @@ class VisualEvidenceTests(unittest.TestCase):
             out,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        # Each crop is 40 x 30, framed 42 x 32. 42 + 32 + 42 = 116. Canvas 164 wide.
+        # Each crop is 40 x 30, framed 42 x 32. The difference line sets the width.
         # Caption line 34 px: content starts at y 84. Label strip 40 px + 32 px frame = 72.
-        # Bottom 24: 84 + 72 + 24 = 180.
-        self.assertEqual(ve.probe(out), (164, 180))
+        # Difference line 40, bottom 24: 84 + 72 + 40 + 24 = 220.
+        self.assertEqual(ve.probe(out), (diff_width(self.folder, "100.00%"), 220))
 
     def test_crop_outside_the_image_stops_with_message(self):
         before = make_png(self.folder, "before.png", 64, 40, "red")
