@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Add captions and layouts to visual evidence. Needs ffmpeg and ffprobe.
 
-Run it in the dev shell. It puts ffmpeg, fontconfig (fc-match), node, rsvg-convert, and the DejaVu faces on PATH:
+Run it in a shell with ffmpeg, fontconfig (fc-match), node, rsvg-convert, pdftoppm, and the DejaVu faces. SKILL.md, Scripts, has the command:
 
   nix develop -c python3 scripts/visual_evidence.py pair \
     before.png after.png --title "Save button" \
@@ -106,7 +106,7 @@ def die(message):
 
 def need(tool):
     if shutil.which(tool) is None:
-        die(f"{tool} not found. Run through: nix shell nixpkgs#ffmpeg -c python3 ...")
+        die(f"{tool} not found. Run in a shell with the tools. See SKILL.md, Scripts.")
 
 
 def checked_input(path):
@@ -146,7 +146,7 @@ def font_file(spec):
     chosen, _, path = result.stdout.partition("\t")
     if family.lower() not in (name.strip().lower() for name in chosen.split(",")):
         die(
-            f"font {family!r} is not installed. fontconfig chose {chosen!r}. Pass --font PATH.ttf"
+            f"font {family!r} is not installed. fontconfig chose {chosen!r}. Pass --font PATH.ttf, or run in a shell with the DejaVu faces (SKILL.md, Scripts)."
         )
     return path.strip()
 
@@ -604,7 +604,7 @@ def make_sheet(items, args, out, folder, row_heads=None, legend=None):
         # y_align=font puts every label on one baseline. The default aligns each string's own ink top,
         # so a label with no ascenders, such as "sea", sat high.
         texts = [
-            f"drawtext={font_option(args.faces['label'])}:textfile={name}:x=0:y={head_band + LABEL_PAD}:y_align=font:"
+            f"drawtext={font_option(args.faces['label'])}:textfile={name}:x=0:y={head_band + LABEL_PAD}:expansion=none:y_align=font:"
             f"fontsize={size}:fontcolor={LABEL_INK}"
         ]
         chains.append(

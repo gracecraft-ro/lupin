@@ -84,7 +84,8 @@ goes to upstream `main`. In this repo:
 5. The reviewer posts each verdict on the PR.
 6. The owner merges. A PR is ready for production when its latest formal review
    is an approval at the current head SHA with a body that is not blank, and the
-   repo's full gate passes at that SHA. An approval of an older SHA still counts
+   repo's full gate passes at that SHA. For a visual PR, the evidence check
+   (`pr-evidence-check.sh`) must print `ok` at that SHA. An approval of an older SHA still counts
    when every later change is trivial and unrelated to the reviewed code.
    A blank `APPROVE` does not count, and it
    clears an earlier approval. A loop never merges on `origin`. A worker or

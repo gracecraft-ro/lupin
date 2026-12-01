@@ -40,8 +40,18 @@ $SKILL/scripts/pr-evidence-check.sh --repo OWNER/REPO [PR ...]
   say which one in the body; the stacked pull request still needs its own
   pictures when its own commits change a visual file.
 - A repository with other visual paths passes `--visual-glob REGEX`, one per
-  path group. The default covers common web paths and the .svelte, .vue, .css,
-  .scss, and .html files.
+  path group. The default covers common web paths, the .svelte, .vue, .css,
+  .scss, and .html files, and `src/lupin/serve.py` (the lupin dashboard).
+- The checker counts a picture only when it is embedded: `![name](https://...)`,
+  `<img src="https://...">`, or an upload URL alone on its line. A plain link
+  does not count.
+- A comment with a local picture path fails. A path line, a path with a folder,
+  or an image that names a local file fails. A code fence that never closes
+  does not hide a path. A bare file name in prose passes.
+- A scheme-less URL is skipped only when it starts with `github.com/` or
+  `user-images.githubusercontent.com/`.
+- Attach each picture with `--attach` (see `ship`). The comment then shows a
+  `https://github.com/user-attachments/...` link.
 - A `FAIL` line is a BLOCKING finding in a review, and an order back to the
   author in a loop cycle.
 
@@ -138,8 +148,24 @@ $SKILL/scripts/pr-evidence-check.sh --repo OWNER/REPO [PR ...]
 
 The scripts are in `scripts/`, next to this file. In the examples, `$SKILL` is
 this skill's folder. In the lupin repo it is `skills/visual-evidence`. Run the
-examples from the repo root, in the repo's dev shell (`nix develop -c`). The
-shell has ffmpeg, ffprobe, node, fontconfig (fc-match), the DejaVu faces, rsvg-convert (librsvg), and pdftoppm (poppler).
+examples from the repo root. The lupin dev shell (`nix develop -c`) has the
+tools. Other repos may not. Use the command under "Any repo" below.
+
+### Any repo
+
+This shell gives ffmpeg, ffprobe, node, fontconfig (fc-match), rsvg-convert
+(librsvg), pdftoppm (poppler), and the DejaVu faces. It works in any repo with
+nix. Run the example commands inside it:
+
+```sh
+DJ=$(nix build --no-link --print-out-paths nixpkgs#dejavu_fonts)
+FC=$(mktemp -d)
+printf '<fontconfig><include ignore_missing="yes">/etc/fonts/fonts.conf</include><dir>%s/share/fonts</dir></fontconfig>\n' "$DJ" > "$FC/fonts.conf"
+FONTCONFIG_FILE="$FC/fonts.conf" nix shell nixpkgs#ffmpeg nixpkgs#fontconfig nixpkgs#librsvg nixpkgs#poppler-utils nixpkgs#nodejs -c python3 $SKILL/scripts/visual_evidence.py pair before.png after.png --caption "Save button moves to the bottom bar" --out pair.png
+```
+
+The `FONTCONFIG_FILE` line makes fontconfig see the DejaVu faces. Without it,
+`pair` stops with `font 'DejaVu Serif' is not installed`.
 
 Each command prints one line: `wrote PATH WIDTHxHEIGHT bytes=N`. `pair` prints
 a second line (see below). Open the file

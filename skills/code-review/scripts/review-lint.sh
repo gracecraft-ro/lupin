@@ -8,7 +8,8 @@
 # --review-id names, and print ok or FAIL for each required part of the format.
 # The parts are the first Round line, Summary:, Model:, Verdict:, one command
 # or probe, a caller grep, Not checked:, and a body that is not blank on an
-# APPROVED review.
+# APPROVED review. An APPROVED review also runs pr-evidence-check.sh and fails
+# when that check fails or cannot read the pull request.
 #
 # Exit 0 when every part passes. Exit 1 when a part fails. Exit 2 on a usage
 # error or a read error.
@@ -102,6 +103,20 @@ chk "callers checked" '(grep|callers)'
 chk "Not checked line" 'Not checked:'
 if [ "$state" = "APPROVED" ]; then
   chk "approval body is not blank" '[^[:space:]]'
+fi
+# An approval also needs the visual-evidence check to pass. It prints ok or n/a
+# for this pull request. A read error or a FAIL line fails the approval.
+if [ "$state" = "APPROVED" ]; then
+  checker="$(dirname "$0")/../../visual-evidence/scripts/pr-evidence-check.sh"
+  evidence=$(bash "$checker" --repo "$repo" "$pr" 2>&1)
+  evidence_rc=$?
+  line=$(printf '%s\n' "$evidence" | grep -E "^(ok|n/a) +#$pr( |\$)" | head -1)
+  if [ "$evidence_rc" -eq 0 ] && [ -n "$line" ]; then
+    echo "ok   visual evidence check: $line"
+  else
+    echo "FAIL visual evidence check (exit $evidence_rc): $(printf '%s\n' "$evidence" | head -1)"
+    bad=1
+  fi
 fi
 printf '%s' "$body" | head -1 | cut -c1-90
 exit "$bad"

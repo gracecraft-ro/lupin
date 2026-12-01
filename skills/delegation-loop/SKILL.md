@@ -83,6 +83,11 @@ waits for the owner does not block the loop. A sync merges `main` into the PR
 branch to fix a conflict. A sync changes the head SHA (the newest commit on the
 PR branch). A sync with resolved conflicts needs a new review.
 
+When 5 or more loop PRs are open, do not open a new PR. Review and fix the open
+PRs first. Keep small new work on a pushed branch until the count is below 5.
+Do not wait for the owner on a choice that you can undo. Make the choice and
+record it in the PR.
+
 When a repo has many open Dependabot PRs, start one subagent to combine them
 into one PR. Give that PR high priority.
 Delegate reviewers and fixers as needed until it is ready for production.
@@ -109,7 +114,7 @@ gh pr list --repo OWNER/REPO --base main --state open \
 lupin ledger read OWNER/REPO --limit 100000 --json
 ```
 
-A PR is ready for production when all three are true:
+A PR is ready for production when all four are true:
 
 - It is open on upstream, `OWNER/REPO`, with base `main`.
 - Its latest formal review is an approval, and that review's `commit_id` is the
@@ -118,6 +123,8 @@ A PR is ready for production when all three are true:
   docs push, or a merge of `main` with no conflict that changes no PR file. An
   approval with a blank body does not count, and it clears an earlier approval.
 - The repo's full gate, as its `AGENTS.md` defines it, passes at that SHA.
+- For a visual PR, `pr-evidence-check.sh --repo OWNER/REPO <PR>` prints `ok` or
+  `n/a` at that SHA. A `FAIL` line blocks it. Run it again after each new head.
 
 It does not need to contain the current `main`. Skip a PR when the latest
 `Loop:` comment says it is blocked at this head SHA and no owner comment came
