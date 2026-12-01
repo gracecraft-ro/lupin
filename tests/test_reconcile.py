@@ -451,3 +451,31 @@ def test_cli_reconcile_reports_label_sync_failure(
     assert json.loads(captured.out) == {"released": [], "warnings": [warning]}
     assert warning in captured.err
     assert target in claims._indexed_targets(**connection)
+
+
+def test_cli_reconcile_removes_claimed_label_whose_claim_is_gone(
+    redis_port, flush_redis, clean_fleet_env, capsys, monkeypatch
+):
+    # Same state a failed `quest stop` leaves: Redis claim released, label still on GitHub.
+    target = "acme/repo#17"
+    connection = _kw(redis_port)
+    claims.claim(target, "quest:q1", **connection)
+    claims.release_claim(target, "quest:q1", **connection)
+    monkeypatch.setattr(reconcile, "_sync_claim_labels", _REAL_SYNC_CLAIM_LABELS)
+    monkeypatch.setattr(cli.serve, "enabled_repos", lambda: [])
+    monkeypatch.setattr(cli.serve, "code_repos", lambda: [])
+    removed = []
+    monkeypatch.setattr(claim_labels, "remove_claimed_label", removed.append)
+    monkeypatch.setattr(claim_labels, "list_claimed_issues", lambda owner, repo: [17])
+
+    code = cli.main([
+        "reconcile",
+        "--redis-host", "127.0.0.1",
+        "--redis-port", str(redis_port),
+        "--json",
+    ])
+    captured = capsys.readouterr()
+
+    assert code == 0
+    assert json.loads(captured.out) == {"released": [], "warnings": []}
+    assert removed == [target]
