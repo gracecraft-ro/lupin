@@ -34,7 +34,7 @@ from urllib.parse import parse_qs, quote, urlparse, urlsplit
 
 import redis
 
-from . import benchmark_catalog, benchmark_fetch, claims, commands, debrief, digest, loop_runtime, loops, machines, model_fetch, quest, quota_cache, roadmap, slots_redis
+from . import benchmark_catalog, benchmark_fetch, claim_labels, claims, commands, debrief, digest, loop_runtime, loops, machines, model_fetch, quest, quota_cache, roadmap, slots_redis
 from . import ledger
 from . import model_tiers as tiers_config
 from . import usage_cache
@@ -4062,7 +4062,7 @@ def render_debrief_index(items: list[dict]) -> bytes:
         f"<li><a href='{link(item)}'>{esc(item['repo'])}</a> "
         f"<span class=dim>{esc(_debrief_stamp(item['name']))}"
         f"{' &middot; ' + esc(item['machine']) if item['machine'] else ''}"
-        f"{' &middot; no changes' if item['quiet'] else '' if item['has_digest'] or item['record_only'] else ' &middot; no digest'}</span></li>"
+        f"{' &middot; no summary for this period' if item['quiet'] else '' if item['has_digest'] or item['record_only'] else ' &middot; no digest'}</span></li>"
         for item in items
     )
     listing = f"<ul>{rows}</ul>" if rows else (
@@ -4447,7 +4447,7 @@ class Handler(BaseHTTPRequestHandler):
         elif entry and entry.get("record_only"):
             summary = "<p class=dim>This debrief is a record without a digest.</p>"
         elif entry and entry.get("quiet"):
-            summary = "<p class=dim>Nothing changed in this period, so no digest was written.</p>"
+            summary = "<p class=dim>No summary for this period.</p>"
         elif entry and entry.get("error"):
             summary = f"<p class=dim>No digest: {esc(str(entry['error']))}</p>"
         remote_note = f"<p class=dim>Written on {esc(machine)}. Screenshots stay on that machine.</p>" if machine != here else ""
@@ -5378,6 +5378,9 @@ class Handler(BaseHTTPRequestHandler):
         except quest.QuestError as exc:
             self.reply(render_error(f"quest start failed: {exc}"), 400)
             return
+        except claim_labels.ClaimLabelSyncError as exc:
+            self.reply(render_error(f"quest start failed: {exc}"), 502)
+            return
         except CoordinatorUnreachable as exc:
             self.reply(render_error(f"cannot reach the redis coordinator: {exc}"), 502)
             return
@@ -5396,6 +5399,9 @@ class Handler(BaseHTTPRequestHandler):
             quest.stop(quest_id, connection=self.fleet_connection)
         except quest.QuestError as exc:
             self.reply(render_error(f"quest stop failed: {exc}"), 400)
+            return
+        except claim_labels.ClaimLabelSyncError as exc:
+            self.reply(render_error(f"quest stop failed: {exc}"), 502)
             return
         except CoordinatorUnreachable as exc:
             self.reply(render_error(f"cannot reach the redis coordinator: {exc}"), 502)

@@ -821,35 +821,50 @@ def _resolve_machine(machine: str | None, issue_numbers: list[int], connection: 
 
 
 def _claim_all(resolved: dict, issue_numbers: list[int], holder: str, connection: dict) -> None:
-    """Claim issues in order; on failure, release only claims created here.
+    """Claim issues in order; on failure, release every claim with `holder`.
 
-    Keep any same-holder claim that was active before this call.
+    `holder` is new for each start (`_next_quest_id`), so every claim with
+    it was made here. `release_claim` checks the holder, so a claim held by
+    another loop is never released.
     """
     claimed_targets = []
+    pending = None
     try:
         for number in issue_numbers:
             _repo, target = resolved[number]
+            pending = target
             try:
                 created = claim_labels.claim(target, holder, **connection)
             except claims.ClaimHeld:
+                pending = None
                 owner_repo = target.rpartition("#")[0]
                 existing = claims.claims_for([owner_repo], strict=True, **connection)
                 held = existing.get(target, {})
                 raise IssueClaimed(number, held.get("session", "another loop")) from None
+            pending = None
             if created:
                 claimed_targets.append(target)
     except Exception as claim_error:
+        # claim_labels.claim can fail after it took the Redis claim, so release
+        # the pending target too.
+        if pending is not None:
+            claimed_targets.append(pending)
         cleanup_errors = []
+        redis_down = False
         for target in claimed_targets:
             try:
                 claim_labels.release_claim(target, holder, **connection)
             except Exception as cleanup_error:
                 cleanup_errors.append(f"{target}: {cleanup_error}")
+                redis_down = redis_down or isinstance(cleanup_error, CoordinatorUnreachable)
         if cleanup_errors:
-            raise claim_labels.ClaimLabelSyncError(
+            message = (
                 f"quest claim failed ({claim_error}); could not clean up all claims: "
                 + "; ".join(cleanup_errors)
-            ) from claim_error
+            )
+            if redis_down:
+                raise CoordinatorUnreachable(message) from claim_error
+            raise claim_labels.ClaimLabelSyncError(message) from claim_error
         raise
 
 
@@ -990,11 +1005,13 @@ def render_start(result: dict) -> str:
 
 
 def stop(quest_id: str, *, connection: dict) -> str:
-    """Release every issue this quest still holds (one already merged or
-    closed releases its own claim, so only what's still claimed needs
-    releasing here) and delete `quest:<id>`. Raises `StartQuestNotFound` if
-    `quest_id` doesn't match a running quest, or `CoordinatorUnreachable`
-    if Redis can't be reached.
+    """Release every claim this quest still holds, then delete `quest:<id>`.
+
+    A GitHub label that does not sync does not stop the release. The record
+    is deleted, and the error names each label that did not sync. A Redis
+    error stops the loop before the delete, so a second stop finishes the
+    release. Raises `StartQuestNotFound` if `quest_id` doesn't match a
+    running quest, or `CoordinatorUnreachable` if Redis can't be reached.
     """
     record = read_quest(quest_id, connection)
     if record is None:
@@ -1002,12 +1019,26 @@ def stop(quest_id: str, *, connection: dict) -> str:
     holder = f"quest:{quest_id}"
     issues = record.get("issues", [])
     targets = record.get("targets", [])
-    released = [
-        number
-        for number, target in zip(issues, targets)
-        if claim_labels.release_claim(target, holder, **connection)
-    ]
+    released = []
+    label_errors = []
+    for number, target in zip(issues, targets):
+        try:
+            if claim_labels.release_claim(target, holder, **connection):
+                released.append(number)
+            else:
+                # Released by an earlier stop that a Redis error interrupted. Retry the label only.
+                claim_labels.sync_claimed_label(target, **connection)
+        except claim_labels.ClaimLabelSyncError as exc:
+            label_errors.append(str(exc))
+        except claim_labels.GitHubAPIError as exc:
+            label_errors.append(f"{target}: {exc}")
     _delete_quest(quest_id, connection)
+    if label_errors:
+        raise claim_labels.ClaimLabelSyncError(
+            f"quest {quest_id} stopped, but GitHub labels did not sync: "
+            + "; ".join(label_errors)
+            + ". Once GitHub is reachable, run 'lupin reconcile' to remove them."
+        )
     if not released:
         return f"quest {quest_id} stopped · nothing left to release, branch kept"
     issue_list = " ".join(f"#{n}" for n in released)

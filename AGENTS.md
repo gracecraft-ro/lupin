@@ -254,10 +254,16 @@ open PR that waits for the owner to merge it also counts. So `--every` does not
 end while a repo has one. If Redis refuses the claim read with a permission
 error, each issue counts as not claimed. The event says `claims: unreadable`. If
 a count cannot be read, work left is unknown. Then rules 2 and 4 do not apply.
-Also `--every` does not end. The PR count uses the shared `gh` cache key
+Also `--every` does not end. The PR list uses the shared `gh` cache key
 `open-prs`, which only `supervise` fills. If `LUPIN_GH_CANONICAL_FETCHER` names
 a machine that does not run `supervise`, the other machines cannot read the
-count.
+list.
+
+The pass summary also names the open PRs that conflict: `conflicts: N (#a,
+#b)`. It changes no verdict and sends no nudge. A cache miss asks `gh` again
+while `mergeable` is UNKNOWN: 3 tries in all, 5 seconds apart. A caller
+that waits for the lock waits up to 190 seconds, so it reuses that result.
+A cache hit never asks again. A cached UNKNOWN stays up to 300 seconds.
 
 The nudge is a fixed text that starts with `Supervisor:`. Lupin sends it to the
 loop's pane ID with `herdr agent prompt`. A loop with no pane ID gets no nudge.
@@ -409,6 +415,20 @@ Examples: "OpenCode Go API key expired" and "no OpenCode Go API key available".
 `lupin quota` shows the note in plain output and in `--json`. It does not
 publish a provider that has only notes.
 
+`lupin quota` gives the reason for each blocked account. Plain output prints
+`blocked by:` lines under the provider line. `--json` gives the same reasons in
+`block_reasons`, with one entry for each blocked login. The provider does not
+send a reason; Lupin sets every block with its own rules. An account is blocked
+when one of these is true:
+
+- A window is at 100% or more.
+- A window is at 95% or more, with 3 hours or more to reset.
+- The provider has a weekly target (Claude by default), and its 7-day window is
+  over its pace target or has no reset time, or the account has no 7-day row.
+
+Each window that blocks prints its own reason line, with the window name. A
+window that does not block also shows `BLOCKED`, but has no reason line.
+
 A provider can have more than one login, for example a free and a paid OpenAI
 account. `omp usage` reports each login. When a provider has more than one
 login, Lupin adds an account label. The label is the plan name (`free`, `plus`).
@@ -514,6 +534,11 @@ the loop state directory. `.loop/loop-state.json` becomes `<repo>.json`, and
 keeps its earlier copy. The next `run` prompt names each copy that exists. Git
 deletes the other ignored files in the worktree, and Lupin does not keep them.
 
+If `.loop/loop-state.json` is a JSON array, the `<repo>.json` copy keeps only its
+last 100 entries. The worktree file is not changed. Other content, and an array
+that cannot be trimmed, is copied as it is. The next `run` prompt says to read
+only the last 50 entries of that copy.
+
 After removal, `stop` runs `git branch -d` on the run branch. Git refuses when
 the checkout HEAD does not contain the branch tip. The branch then stays, and
 `stop` prints its name. Delete it by hand after its work is merged. `git -C
@@ -548,8 +573,9 @@ not add controls that the current code cannot support.
 - `src/lupin/_lease_runtime.py`: `hold` and lease renewal, for both backends.
 - `src/lupin/review_dispatch.py`: picks which lock a routed model needs.
 - `src/lupin/pr_status.py`: `pr-status`. One read-only view of every open PR,
-  from one `gh pr list` call. It shows merge, checks, review, approval, claim,
-  comments, description, and reviewers.
+  from one `gh pr list` call, repeated while `mergeable` is UNKNOWN (`settle_merge`).
+  It shows merge, checks, review, approval, claim, comments, description, and
+  reviewers. The first line names the conflicting PRs.
 - `src/lupin/free_gate.py`: routes, then reserves the fleet `bmo` Redis slot for
   a `bmo:` pick before the pick is final. An `omlx/` pick takes the `omlx` slot
   with no wait.
