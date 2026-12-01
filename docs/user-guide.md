@@ -348,7 +348,9 @@ Periodic debriefs use fixed windows on the Los Angeles clock. The first
 machine to claim a window in Redis writes it. Only the 12-hour and 7-day
 windows get a digest. The 6-hour, 24-hour, loop-stop, and backfill-day
 debriefs are records only. The Debriefs page (`/debrief`) shows all workers'
-debriefs. Redis can also hold copies of up to three GitHub attachment images
+debriefs. Filter it with the `repo` and `window` query parameters, for
+example `/debrief?repo=widgets&window=7d`. `window` takes `6h`, `12h`, `24h`,
+or `7d`. Redis can also hold copies of up to three GitHub attachment images
 for seven days. Screenshot files stay on their worker.
 
 The digest tries these models in order: bmo (`bmo:swift-1.5-iq3_xxs`), then
