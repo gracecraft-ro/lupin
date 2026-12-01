@@ -14,7 +14,7 @@ Run it in a shell with ffmpeg, fontconfig (fc-match), node, rsvg-convert, pdftop
     top.png="Top" front.png="Front" --title "Part A, same views" --out sheet.png
 
   nix develop -c python3 scripts/visual_evidence.py stl \
-    part-after.stl --before part-before.stl --title "Part, before and after" --out part.png
+    part-after.3mf --before part-before.3mf --title "Parts, before and after" --out part.png
 
   nix develop -c python3 scripts/visual_evidence.py drawing \
     cut-after.dxf --before cut-before.dxf --title "Cut sheet, before and after" --out drawing.png
@@ -638,15 +638,14 @@ def make_sheet(items, args, out, folder, row_heads=None, legend=None):
 
 
 def render_views(
-    stl, folder, frame=None, palette=None, palette_file=None, theme="paper"
+    model, folder, frame=None, palette=None, palette_file=None, theme="paper"
 ):
-    """Render the eight views of stl. Return (path, label) pairs in STL_VIEWS order.
+    """Render the eight views of a binary STL or 3MF model.
 
-    frame is another STL. Both files then share one scale and centre, so a size change shows.
-    palette is a palette name, or palette_file is a JSON palette. None for both uses the default.
+    Both model files share one scale and centre when frame is set.
     """
     os.makedirs(folder, exist_ok=True)
-    cmd = ["node", RENDER, stl, folder, "--size", str(STL_SIZE)]
+    cmd = ["node", RENDER, model, folder, "--size", str(STL_SIZE)]
     if frame:
         cmd += ["--frame", frame]
     if palette_file:
@@ -657,7 +656,7 @@ def render_views(
     result = subprocess.run(cmd, capture_output=True, text=True)
     if result.returncode != 0:
         die("render_stl failed:\n" + result.stderr.strip())
-    stem = os.path.splitext(os.path.basename(stl))[0]
+    stem = os.path.splitext(os.path.basename(model))[0]
     return [
         (os.path.join(folder, f"{stem}-{name}.png"), label) for name, label in STL_VIEWS
     ]
@@ -1149,9 +1148,9 @@ def build_parser():
     stl = sub.add_parser(
         "stl",
         parents=[common],
-        help="STL rendered to six sides, iso, and iso cutaway, with labels",
+        help="3D model rendered to six sides, iso, and iso cutaway, with labels",
     )
-    stl.add_argument("stl", help="the part, as a binary STL")
+    stl.add_argument("stl", help="the part, as a binary STL or 3MF file")
     stl.add_argument("--before", help="the part before the change. Adds a Before row.")
     stl.add_argument("--title", required=True)
     stl.add_argument("--tile-width", type=int, default=240, help="tile width in px")

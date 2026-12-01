@@ -206,7 +206,7 @@ request" above.
 | `pair`    | Two PNG screenshots                                | `.png` | `--title` (optional), `--caption` | `--crop W:H:X:Y` px, applied to both panels. `--size` caption px (34). `--mark X Y TEXT`, repeatable          |
 | `gif`     | A video or gif                                     | `.gif` | `--caption`                       | `--width` px (480), `--size` caption px (34), `--fps` (10)                     |
 | `sheet`   | Two or more PNG images                             | `.png` | `--title`                         | `--cols` (3), `--tile-width` px (the first image's width)                      |
-| `stl`     | A binary STL. `--before` takes the old STL.        | `.png` | `--title`                         | `--tile-width` px (240), `--palette` NAME (`rainbow`) or `--palette-file` FILE |
+| `stl`     | Binary STL or 3MF file. `--before` takes the old file. | `.png` | `--title`                         | `--tile-width` px (240), `--palette` NAME (`rainbow`) or `--palette-file` FILE |
 | `drawing` | An SVG or DXF file. `--before` takes the old file. | `.png` | `--title`                         | `--tile-width` px (800)                                                        |
 | `pdf`     | A PDF. `--before` takes the old PDF.               | `.png` | `--title`                         | `--tile-width` px (600)                                                        |
 
@@ -296,15 +296,17 @@ from them, and writes the gif with that palette.
 `pair` takes still images only. To show before and after as gifs, run `gif`
 twice. Name the files `before.gif` and `after.gif`. Attach both (section 3).
 
-### Spatial object (STL)
+### Spatial object (STL or 3MF)
 
-1. Export the part as a binary STL. The renderer does not read ASCII STL, SVG,
-   or DXF. It ignores layers and other file metadata.
-2. For a change, pass the old file with `--before`:
+Use binary STL files. The `stl` command also reads 3MF files. It applies 3MF
+component transforms and uses 3MF material colours. Parts without a colour use
+a different colour for each part. The command does not read SVG or DXF.
+
+1. For a change, pass the old file with `--before`:
 
    ```sh
    nix develop -c python3 $SKILL/scripts/visual_evidence.py stl \
-     part-after.stl --before part-before.stl --title "Part, before and after" --out sheet.png
+     part-after.3mf --before part-before.3mf --title "Parts, before and after" --out sheet.png
    ```
 
    With `--before`, the sheet has two rows of eight tiles. Each row has its own
@@ -312,17 +314,16 @@ twice. Name the files `before.gif` and `after.gif`. Attach both (section 3).
    +Z, and -Z, in that order. ISO CUT removes the half nearest the camera. The
    inside of the far walls shows in orange, so wall thickness is visible. Both rows use one scale, so a size change shows.
    Without `--before`, the sheet has one row.
-   `--palette NAME` picks a colour set. Without it, the theme's default palette is used
-   (set per theme in `scripts/themes.json`): `rainbow`, `sunset`, `sea`, `meadow`,
-   `berry`, `emerald`, `orchard`, `pine`, or `straw`. `--palette-file FILE` takes your own colours:
-   JSON with three hex `anchors` and an optional `base`. Use a different palette for each
-   review round, and put its name in the title, so rounds look different.
+   `--palette NAME` sets the STL colours. Without it, the theme sets the palette
+   (see `scripts/themes.json`): `rainbow`, `sunset`, `sea`, `meadow`, `berry`,
+   `emerald`, `orchard`, `pine`, or `straw`. `--palette-file FILE` reads three
+   hex anchors and an optional base colour. 3MF colours come from the model.
 
-3. For a close-up, `stl` does not make one. Render the view larger, then crop
-   it. `crop=WIDTH:HEIGHT:X:Y` counts pixels from the top-left corner:
+2. For a close-up, render the model at a larger size, then crop it.
+   `crop=WIDTH:HEIGHT:X:Y` counts pixels from the top-left corner:
 
    ```sh
-   nix develop -c node $SKILL/scripts/render_stl.mjs part-after.stl closeup --size 2400
+   nix develop -c node $SKILL/scripts/render_stl.mjs part-after.3mf closeup --size 2400
    nix develop -c ffmpeg -i closeup/part-after-plus-z.png -vf crop=600:400:900:700 closeup.png
    ```
 
@@ -424,7 +425,7 @@ nix develop -c python3 $SKILL/scripts/visual_evidence.py sheet \
 
 ### Direct render (render_stl.mjs)
 
-`$SKILL/scripts/render_stl.mjs FILE.stl OUTDIR` writes eight PNG files: `iso`,
-`iso-cutaway`, `plus-x`, `minus-x`, `plus-y`, `minus-y`, `plus-z`, and `minus-z`. Use it only
-for a plain render or a close-up (see the STL section). `--size` sets the view
-width in px (default 800). `--frame OTHER.stl` sets one scale from both files.
+`$SKILL/scripts/render_stl.mjs FILE.stl|FILE.3mf OUTDIR` writes eight PNG files:
+`iso`, `iso-cutaway`, `plus-x`, `minus-x`, `plus-y`, `minus-y`, `plus-z`, and
+`minus-z`. Use it only for a plain render or a close-up. `--size` sets the view
+width in px (default 800). `--frame OTHER.stl|OTHER.3mf` sets one scale from both files.
