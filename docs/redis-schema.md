@@ -477,7 +477,8 @@ A standard model call writes a short story with a title, a few themes and up to
 3 pictures. It is not a list of pull requests. A picture must be a GitHub
 attachment that the debrief itself holds. The page shows it through `/image`.
 The model gets no tools and no MCP servers, because the text can hold PR titles
-that other people wrote. `lupin route prose size-s` picks a model. The digest
+that other people wrote. The digest code picks the model from the `prose` row.
+`lupin route prose size-s` shows only the provider. The digest
 tries bmo first, then `opencode-go/deepseek-v4.1-flash`, then Claude (`Haiku`).
 It reserves the fleet `bmo` slot and waits up to 300 s, because bmo can sleep.
 Between bmo and DeepSeek, it tries the Mac (`omlx/`) if `/health` returns 200

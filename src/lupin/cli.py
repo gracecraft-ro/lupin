@@ -1,6 +1,6 @@
 """The `lupin` command-line entry point.
 
-Routing: classify work and choose a model and effort for each task.
+Routing: classify work and suggest a provider and effort for each task.
 Slots: coordinate leases so workers can share capacity safely.
 Dashboard: inspect quota, usage, machine health, and loop status.
 Fleet: join machines, dispatch loops, and manage remote actions.
@@ -662,7 +662,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {_version()}")
     sub = parser.add_subparsers(dest="cmd", required=True)
-    _route_args(sub.add_parser("route", help="pick a model or defer when quota blocks all options"))
+    _route_args(sub.add_parser("route", help="pick a provider or defer when quota blocks all options"))
     _classify_args(sub.add_parser("classify", help="sort an issue into (category, size)"))
     _fetch_models_args(
         sub.add_parser("fetch-models", help="fetch today's live model list and prices per subscription")
@@ -781,12 +781,14 @@ def _build_parser() -> argparse.ArgumentParser:
 
 def _cmd_route(args: argparse.Namespace) -> int:
     try:
-        result = route_mod.route(
-            args.category,
-            args.size,
-            bmo_available=args.bmo_available,
-            primary_effort=args.primary_effort,
-            excluded_providers=args.exclude_provider,
+        result = route_mod.suggestion(
+            route_mod.route(
+                args.category,
+                args.size,
+                bmo_available=args.bmo_available,
+                primary_effort=args.primary_effort,
+                excluded_providers=args.exclude_provider,
+            )
         )
     except route_mod.RouteInputError as err:
         print(f"lupin route: {err}", file=sys.stderr)
@@ -801,7 +803,7 @@ def _cmd_route(args: argparse.Namespace) -> int:
         )
         print(f"deferred: {result['reason']}{wait}")
     else:
-        print(f"{result['model']} {result['effort']}")
+        print(f"{result['provider']} {result['effort']} {result['tier']}")
     return 0
 
 
@@ -1320,7 +1322,7 @@ def _format_place_table(result: dict) -> str:
 def _format_place_explain(result: dict) -> str:
     lines = [
         f"{result['task_label']} · {result['category_label']}, {result['size_label']}"
-        f" → {result['model']} {result['effort']} ({result['provider']})"
+        f" → {result['provider']} {result['effort']} {result['tier']}"
     ]
     quota = result["quota"]
     if quota and quota.get("windows"):
@@ -1347,8 +1349,9 @@ def _format_place_explain(result: dict) -> str:
     if result.get("downgraded_from"):
         prior = result["downgraded_from"]
         lines.append(
-            f"{prior['model']} {prior['effort']} was out of quota everywhere -- "
-            f"downgraded to {result['model']} {result['effort']} ({result['provider']})"
+            f"{prior['provider']} {prior['effort']} {prior['tier']} was out of "
+            f"quota everywhere -- downgraded to "
+            f"{result['provider']} {result['effort']} {result['tier']}"
         )
     elif result.get("wait_seconds") is not None:
         wait = place_mod.format_duration(result["wait_seconds"])
@@ -1401,7 +1404,7 @@ def _cmd_place(args: argparse.Namespace) -> int:
             wait = place_mod.format_duration(result["wait_seconds"])
             print(
                 f"every {result['provider']!r} machine is out of quota -- "
-                f"wait {wait}, same model ({result['model']})",
+                f"wait {wait}, same model",
                 file=sys.stderr,
             )
         elif result.get("reason"):

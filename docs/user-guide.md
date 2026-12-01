@@ -2,8 +2,8 @@
 
 `lupin` runs task loops on many machines. It has four jobs.
 
-1. Routing. It picks a model and an effort level for a task. Commands: `route`,
-   `classify`, `review-route`. `fetch-models` saves a daily snapshot of the
+1. Routing. It suggests a provider and an effort level for a task. Commands:
+   `route`, `classify`, `review-route`. `fetch-models` saves a daily snapshot of the
    models each subscription can call, with prices.
 2. Slots. A slot limits how many callers use a resource at one time. Commands:
    `acquire`, `hold`, `release`, `status`.
@@ -57,13 +57,16 @@ lupin pause [--machine M | --all] [--json]
 lupin resume [--machine M | --all] [--json]
 ```
 
-`route` and `classify` print a plain result by default (`model effort`, or
-`category size`). When quota blocks a route, Lupin first tries other choices
+`route` and `classify` print a plain result by default (`provider effort tier`,
+or `category size`). `route`, `review-route`, and `place` suggest a provider,
+an effort, and a tier. They never name a model. The agent that does the work
+finds the one `model-tiers.json` entry at that category, tier, provider, and
+effort. When quota blocks a route, Lupin first tries other choices
 in that tier, then lower tiers. It uses a fallback only when a live model
 snapshot less than seven days old shows that the fallback's input, output, and
-listed cache prices are no higher than the blocked choice. It skips `bmo:`,
-`local:`, and `omlx/` models as quota fallbacks. It does not use a higher tier
-to avoid a quota wait. If no allowed model has quota, `route` prints a reason and a wait
+listed cache prices are no higher than the blocked choice. It skips `bmo`,
+`local`, and `omlx` providers as quota fallbacks. It does not use a higher tier
+to avoid a quota wait. If no allowed provider has quota, `route` prints a reason and a wait
 estimate when it can calculate one. `--no-bmo` skips a tier-0 `bmo:` choice.
 Add `--json` for a JSON object. A deferred route includes `reason` and
 `wait_seconds`. If the category or size is not known, `route` and
@@ -334,11 +337,11 @@ Herdr and SSH key access must work on both machines. A missing target makes
 <target>` for each one. `herdr machine list` shows the saved machines.
 
 Debriefs stay as files on the worker that wrote them. Lupin also stores their
-text and digest in Redis. A digest is a short summary from a model. `lupin
-route prose size-s` picks the model. A digest says when data is missing; it
-does not call missing data an empty result. A period with no commit on the
-default branch and no merged PR is quiet. A quiet period gets no digest, and
-the page says "No summary for this period." A merged PR counts as a commit. A digest is a short story with up to
+text and digest in Redis. A digest is a short summary from a model. The digest
+code picks the model from the `prose` row. `lupin route prose size-s` prints a
+provider, an effort, and a tier. A digest says when data is missing; it
+does not call missing data an empty result. A period with no change gets no
+digest, and the page says "no changes". A digest is a short story with up to
 three pictures, not a PR list.
 
 Periodic debriefs use fixed windows on the Los Angeles clock. The first

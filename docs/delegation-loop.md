@@ -15,7 +15,7 @@ its own Git worktree in the loop state directory. See [State](user-guide.md#stat
 | Read the latest events                                                                               | `lupin ledger read OWNER/REPO --json`               |
 | Rank open issues (`--repo` is the checkout folder name under `LUPIN_LOOP_CODE_DIR`, default `/code`) | `lupin roadmap --repo lupin --stage all --json`     |
 | Show dependencies                                                                                    | `lupin roadmap --repo lupin --dag`                  |
-| Select a model and a machine                                                                         | `lupin place N --explain`                           |
+| Select a provider and a machine                                                                      | `lupin place N --explain`                           |
 | Show provider quota                                                                                  | `lupin quota`                                       |
 | Show every open PR in one view                                                                       | `lupin pr-status`                                   |
 | Claim an issue                                                                                       | `lupin claim OWNER/REPO#N --holder SESSION`         |
