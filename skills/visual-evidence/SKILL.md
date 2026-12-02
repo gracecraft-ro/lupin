@@ -298,9 +298,18 @@ twice. Name the files `before.gif` and `after.gif`. Attach both (section 3).
 
 ### Spatial object (STL or 3MF)
 
-Use binary STL files. The `stl` command also reads 3MF files. It applies 3MF
-component transforms and uses 3MF material colours. Parts without a colour use
-a different colour for each part. The command does not read SVG or DXF.
+Use binary STL or 3MF files. The `stl` command applies 3MF transforms and
+material colours. Triangle colours take priority over object colours. Object
+colours take priority over colours inherited from components.
+
+A colour used on one mesh keeps its source hue. If several meshes use the same
+colour, the renderer mixes 45% of each mesh's accent into that colour. A mesh
+with no colour uses its accent. Each mesh gets an accent in build-item and
+component order. The eight accents repeat after eight mesh instances, so larger
+assemblies can have matching colours. Inlay colours stay distinct.
+
+Face lighting and position shading add depth. The command does not read SVG or
+DXF.
 
 1. For a change, pass the old file with `--before`:
 
@@ -327,10 +336,10 @@ a different colour for each part. The command does not read SVG or DXF.
    nix develop -c ffmpeg -i closeup/part-after-plus-z.png -vf crop=600:400:900:700 closeup.png
    ```
 
-   Open the crop and check that it shows the changed area. The renderer lights the part
-   from several sides, darkens crevices, and draws a thin ink line where a surface
-   meets a farther one. It tints each part of the surface with a colour from the
-   chosen palette, by its place in the part, so a spot keeps its colour from every view. Small detail such as an engraving can still be hard to see.
+   The renderer lights faces from several sides and shades 3MF materials by
+   position. It darkens crevices, draws a thin line where a surface meets a farther
+   one, and uses accents for shared or missing colours. Small detail such as an
+   engraving can still be hard to see.
    Say so in the report if the detail does not show.
 
 ### Drawing (SVG or DXF)

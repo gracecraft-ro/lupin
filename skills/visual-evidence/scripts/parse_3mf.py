@@ -85,9 +85,6 @@ def compose(parent, local):
             linear[6], linear[7], linear[8], *offset)
 
 
-def fallback_color(object_id):
-    hues = ("#D85C63", "#3989B8", "#4C9A69", "#AB70B8", "#D28B37", "#3A9A9A")
-    return hues[(int(object_id) - 1) % len(hues)]
 
 
 def parse_model(data):
@@ -99,8 +96,10 @@ def parse_model(data):
     materials = colors_from_resources(list(resources))
     objects = {item.attrib["id"]: item for item in children(resources, "object")}
     triangles = []
+    instance_count = 0
 
     def visit(object_id, parent, inherited_color, stack):
+        nonlocal instance_count
         if object_id in stack:
             raise ValueError("component cycle in model")
         item = objects.get(object_id)
@@ -108,7 +107,7 @@ def parse_model(data):
             raise ValueError(f"component refers to missing object {object_id}")
         own_pid = item.attrib.get("pid")
         own_index = item.attrib.get("pindex")
-        default_color = inherited_color or fallback_color(object_id)
+        default_color = inherited_color
         if own_pid in materials and own_index is not None:
             try:
                 default_color = materials[own_pid][int(own_index)]
@@ -116,6 +115,8 @@ def parse_model(data):
                 raise ValueError("object has invalid material index") from None
         mesh = next((part for part in item if tag(part) == "mesh"), None)
         if mesh is not None:
+            piece_id = instance_count
+            instance_count += 1
             vertex_list = next((part for part in mesh if tag(part) == "vertices"), None)
             triangle_list = next((part for part in mesh if tag(part) == "triangles"), None)
             vertices = [
@@ -143,7 +144,7 @@ def parse_model(data):
                         except (IndexError, ValueError):
                             raise ValueError("triangle has invalid material index") from None
                     colors.append(color)
-                triangles.append({"vertices": points, "colors": colors})
+                triangles.append({"vertices": points, "colors": colors, "piece": piece_id})
         components = next((part for part in item if tag(part) == "components"), None)
         if components is not None:
             for component in children(components, "component"):

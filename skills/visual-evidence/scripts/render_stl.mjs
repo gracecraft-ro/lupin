@@ -28,8 +28,8 @@ let cutFace = null; // cut face colour as 0 to 255. main sets it from --theme.
 const DEFAULT_BASE = "#D6D6D6"; // light grey centre, used when a palette has no base
 const PALETTE_SPREAD = 1.9; // how far an anchor pulls the colour from the centre
 const EXPOSURE = 2.2; // scales the summed light before the roll-off
-const SKY_LIGHT = [0.7, 0.72, 0.76]; // ambient light from above
-const GROUND_LIGHT = [0.5, 0.44, 0.38]; // warm bounce from below
+const SKY_LIGHT = [0.45, 0.48, 0.54]; // directional light carries more face contrast
+const GROUND_LIGHT = [0.22, 0.19, 0.16];
 const RIM = [0.8, 0.88, 1.0]; // cool light on edges turned away from the camera
 const RIM_GAIN = 0.35;
 const RIM_POWER = 3;
@@ -79,9 +79,9 @@ function normalize(v) {
 // Light directions are in camera space: x right, y up on screen, z toward the camera.
 // The same lights light every view, so each view is lit the same way.
 const LIGHTS = [
-  { dir: normalize([-0.45, 0.6, 0.66]), colour: [1.0, 0.93, 0.82], gain: 0.7 }, // key, upper left
-  { dir: normalize([0.8, -0.25, 0.55]), colour: [0.85, 0.9, 1.0], gain: 0.2 }, // fill, right
-  { dir: normalize([-0.95, 0.12, 0.28]), colour: [1.0, 0.97, 0.9], gain: 0.55 }, // raking, low from the left
+  { dir: normalize([-0.45, 0.6, 0.66]), colour: [1.0, 0.93, 0.82], gain: 0.85 }, // key, upper left
+  { dir: normalize([0.8, -0.25, 0.55]), colour: [0.85, 0.9, 1.0], gain: 0.18 }, // fill, right
+  { dir: normalize([-0.95, 0.12, 0.28]), colour: [1.0, 0.97, 0.9], gain: 0.65 }, // raking, low from the left
 ].map((light) => ({ ...light, half: normalize([light.dir[0], light.dir[1], light.dir[2] + 1]) }));
 
 // Returns a flat vertex array and optional per-triangle albedos.
@@ -100,11 +100,22 @@ function readModel(file) {
     } catch {
       die("3MF parser returned invalid data");
     }
+    const firstPieceByColor = new Map();
+    const sharedMaterials = new Set();
+    for (const triangle of triangles) {
+      for (const hex of triangle.colors) {
+        if (hex === null) continue;
+        const firstPiece = firstPieceByColor.get(hex);
+        if (firstPiece === undefined) firstPieceByColor.set(hex, triangle.piece);
+        else if (firstPiece !== triangle.piece) sharedMaterials.add(hex);
+      }
+    }
     const tris = new Float64Array(triangles.length * 9);
     const albedos = [];
+    const pieceAlbedos = [];
     for (let f = 0; f < triangles.length; f++) {
       const triangle = triangles[f];
-      const colors = triangle.colors.map((hex) => hexToRgb(hex).map((v) => v ** 2.2));
+      const colors = triangle.colors.map((hex) => materialAlbedo(hex, triangle.piece, sharedMaterials, pieceAlbedos));
       for (let k = 0; k < 3; k++) tris.set(triangle.vertices[k], f * 9 + k * 3);
       albedos.push(colors);
     }
@@ -209,6 +220,16 @@ function albedoAt(p, bounds, palette) {
   });
 }
 
+// The STL palette varies by position. Keep that depth cue without changing 3MF material hues.
+function materialReliefAt(p, bounds, albedo) {
+  const t = [0, 1, 2].map((k) => {
+    const span = bounds.hi[k] - bounds.lo[k];
+    return span > 0 ? (p[k] - bounds.lo[k]) / span : 0.5;
+  });
+  const gain = 0.72 + 0.56 * (t[0] + t[1] + t[2]) / 3;
+  return albedo.map((value) => value * gain);
+}
+
 // Named palettes. Colours are hex sRGB. anchors are x, y, z. base is the centre colour.
 const PALETTES = {
   rainbow: { anchors: ["#F2A3B3", "#A8E0CC", "#A9C6F0"] },
@@ -223,10 +244,37 @@ const PALETTES = {
 };
 
 const HEX = /^#[0-9A-Fa-f]{6}$/;
+const PIECE_TINT_STRENGTH = 0.45;
+const PIECE_TINTS = [
+  "#377EB8",
+  "#4DAF4A",
+  "#984EA3",
+  "#FF7F00",
+  "#00A6A6",
+  "#F781BF",
+  "#A65628",
+  "#E41A1C",
+].map((hex) => hexToRgb(hex).map((v) => v ** 2.2));
 
 // sRGB 0 to 1 from a hex colour.
 function hexToRgb(hex) {
   return [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+}
+
+function materialAlbedo(hex, piece, sharedMaterials, caches) {
+  let cache = caches[piece];
+  if (!cache) caches[piece] = cache = new Map();
+  if (!cache.has(hex)) {
+    const tint = PIECE_TINTS[piece % PIECE_TINTS.length];
+    const source = hex === null ? null : hexToRgb(hex).map((v) => v ** 2.2);
+    const albedo = source === null
+      ? tint
+      : sharedMaterials.has(hex)
+        ? source.map((value, channel) => value * (1 - PIECE_TINT_STRENGTH) + tint[channel] * PIECE_TINT_STRENGTH)
+        : source;
+    cache.set(hex, albedo);
+  }
+  return cache.get(hex);
 }
 
 // Palette from a spec: { anchors: [3 hex colours], base?: hex colour }.
@@ -468,7 +516,9 @@ function renderView(tris, normals, fwd, up, size, frame, cutDepth, bounds, palet
       v.map((p) => size / 2 - (dot(p, trueUp) - cy) * scale),
       v.map((p) => dot(p, fwd)), // smaller is nearer the camera
       n.map((q) => [dot(q, right), dot(q, trueUp), dot(q, toCam)]),
-      solid.albedos ? solid.albedos[f] : v.map((p) => albedoAt(p, bounds, palette)),
+      solid.albedos
+        ? v.map((p, k) => materialReliefAt(p, bounds, solid.albedos[f][k]))
+        : v.map((p) => albedoAt(p, bounds, palette)),
       back,
     );
   }
