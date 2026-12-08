@@ -83,6 +83,11 @@ waits for the owner does not block the loop. A sync merges `main` into the PR
 branch to fix a conflict. A sync changes the head SHA (the newest commit on the
 PR branch). A sync with resolved conflicts needs a new review.
 
+When 5 or more loop PRs are open, do not open a new PR. Review and fix the open
+PRs first. Keep small new work on a pushed branch until the count is below 5.
+Do not wait for the owner on a choice that you can undo. Make the choice and
+record it in the PR.
+
 When a repo has many open Dependabot PRs, start one subagent to combine them
 into one PR. Give that PR high priority.
 Delegate reviewers and fixers as needed until it is ready for production.
@@ -109,7 +114,7 @@ gh pr list --repo OWNER/REPO --base main --state open \
 lupin ledger read OWNER/REPO --limit 100000 --json
 ```
 
-A PR is ready for production when all three are true:
+A PR is ready for production when all four are true:
 
 - It is open on upstream, `OWNER/REPO`, with base `main`.
 - Its latest formal review is an approval, and that review's `commit_id` is the
@@ -118,6 +123,8 @@ A PR is ready for production when all three are true:
   docs push, or a merge of `main` with no conflict that changes no PR file. An
   approval with a blank body does not count, and it clears an earlier approval.
 - The repo's full gate, as its `AGENTS.md` defines it, passes at that SHA.
+- For a visual PR, `pr-evidence-check.sh --repo OWNER/REPO <PR>` prints `ok` or
+  `n/a` at that SHA. A `FAIL` line blocks it. Run it again after each new head.
 
 It does not need to contain the current `main`. Skip a PR when the latest
 `Loop:` comment says it is blocked at this head SHA and no owner comment came
@@ -138,9 +145,14 @@ title,body,labels > FILE` for the linked issue, or `gh pr view` with the same
    fails, use category `coding` and LEVEL `size-m`.
 2. Take LEVEL from the latest `Round` review on the PR. If there is none, LEVEL
    is `size-l` for a `size-l` or `size-xl` PR and `size-m` for every other PR.
-   Run `lupin route CATEGORY LEVEL --no-bmo --json`. Use the `model` and
-   `effort` that it gives. If the command fails, or the output has
-   `wait_seconds`, the fix worker cannot start now. Stop and report it.
+   Run `lupin route CATEGORY LEVEL --no-bmo --json`. It prints `provider`,
+   `effort`, and `tier`. Pick the entry in `model-tiers.json` at CATEGORY,
+   then `tiers`, then `tier`, whose `provider` and `effort` match. Its `model`
+   is the fix worker's model. The provider is the model prefix: `sonnet`,
+   `opus`, `haiku`, and `fable` are `claude`. This rule covers every provider,
+   including `claude` and `local`.
+   If the command fails, the output has `wait_seconds`, or no entry matches,
+   the fix worker cannot start now. Stop and report it.
 3. Stall rule ("raise the fix worker one model tier"). At LEVEL `size-m`: when
    the same finding or failing check is in 3 verdicts in a row, change LEVEL to
    `size-l`. At LEVEL `size-l`: when the same finding or failing check is in 3
@@ -240,7 +252,7 @@ lupin place 123 --json
 
 The roadmap ranks issues. The DAG view shows dependencies. Prefetch gets the
 latest issue or PR text and comments as markdown (`--json` gives the keyed
-object). Placement recommends a model, effort, and machine. It does not claim
+object). Placement suggests a provider, effort, and machine. It does not claim
 work or start an agent. Delegate a subagent to run the `triage` skill to help prioritize or groom the backlog as needed - lupin roadmap depends on issues being properly triaged.
 Check likely files, comments, and live work before you run issues in parallel.
 Run issues together only when their work does not overlap. `lupin quota` shows the shared Redis snapshot, refreshed with local provider data when this machine has
@@ -329,7 +341,7 @@ It claims the item, writes a markdown brief with the body and every comment
 that brief. Add `--no-start` to write the brief only. Pass `--holder` or set
 `LUPIN_CLAIM_HOLDER` as for `lupin claim`. Give each worker a short brief with:
 issue goal and acceptance checks; latest comments and open dependencies; likely
-files and known parallel work; model, effort, and machine recommendation; claim
+files and known parallel work; provider, effort, and machine suggestion; claim
 or quest ID; machine, absolute worktree path, and branch; the existing test file
 to extend, or a statement that no test is needed; and smoke checks. Do not name a
 new test file. Ask the worker to report test changes in the PR with a line in
@@ -519,8 +531,9 @@ required model and LEVEL. Do not start another worker for a PR while one is
 running. A reviewer in a fix cycle is still working.
 
 Use `lupin review-route --category CATEGORY --size SIZE --mode separate` to
-choose a reviewer. The reviewer must match or exceed the implementation worker's
-tier. For a fix cycle, use the fix worker's LEVEL or higher. If the required
+choose a reviewer's provider, effort, and tier. Pick the reviewer's model with
+the same lookup in "Fix worker models", step 2. The reviewer must
+match or exceed the implementation worker's tier. For a fix cycle, use the fix worker's LEVEL or higher. If the required
 LEVEL exceeds the reviewer's, dispatch a reviewer at `size-l`. Review each PR
 that needs two reviewers alone; batch only small, independent PRs. Keep visual
 and 3D reviews to one or two PRs. Prefer one tier higher when quota

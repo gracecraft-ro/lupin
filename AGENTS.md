@@ -56,18 +56,22 @@ lupin pause [--machine M | --all] [--json]
 lupin resume [--machine M | --all] [--json]
 ```
 
-`route` can pick `omlx/` (the Mac) for `size-xs` and `size-s` when it skips
-bmo, and only if `https://omlx.in.human.tube/health` returns 200. It does not
+`route` can pick the `omlx` provider (the Mac) for `size-xs` and `size-s` when it
+skips bmo, and only if `https://omlx.in.human.tube/health` returns 200. It does not
 check the `omlx` slot.
 
-`route` and `classify` print a plain result by default (`model effort`, or
-`category size`). A blocked route tries the other models in its tier, then
-lower tiers. It does not use a higher tier to avoid a quota wait. Repeat
-`--exclude-provider PROVIDER` on `route`, `review-route`, or `place` to skip
+`route` and `classify` print a plain result by default (`provider effort tier`,
+or `category size`). `route`, `review-route`, and `place` suggest a provider,
+an effort, and a tier. They never name a model. The agent that does the work
+finds the one entry in `model-tiers.json` at that category, tier, provider, and
+effort. The file keys each entry this way, and a test checks that no two match.
+A blocked route
+tries the other choices in its tier, then lower tiers. It does not use a higher
+tier to avoid a quota wait. Repeat `--exclude-provider PROVIDER` on `route`, `review-route`, or `place` to skip
 those providers from the selected tier and lower tiers. The route never
 upgrades to a higher tier to find an allowed provider. An unknown provider
 prints one line to stderr and exits 2. If quota blocks every allowed model,
-`route` prints a deferral reason and wait time instead of a model. Add `--json`
+`route` prints a deferral reason and wait time instead of a provider. Add `--json`
 for a JSON object; a deferred route includes `reason` and `wait_seconds`.
 `place --explain` shows each quota window. `place --json` includes those rows
 in `quota.windows`; each has a label, the percent left, and its reset time.
@@ -250,10 +254,16 @@ open PR that waits for the owner to merge it also counts. So `--every` does not
 end while a repo has one. If Redis refuses the claim read with a permission
 error, each issue counts as not claimed. The event says `claims: unreadable`. If
 a count cannot be read, work left is unknown. Then rules 2 and 4 do not apply.
-Also `--every` does not end. The PR count uses the shared `gh` cache key
+Also `--every` does not end. The PR list uses the shared `gh` cache key
 `open-prs`, which only `supervise` fills. If `LUPIN_GH_CANONICAL_FETCHER` names
 a machine that does not run `supervise`, the other machines cannot read the
-count.
+list.
+
+The pass summary also names the open PRs that conflict: `conflicts: N (#a,
+#b)`. It changes no verdict and sends no nudge. A cache miss asks `gh` again
+while `mergeable` is UNKNOWN: 3 tries in all, 5 seconds apart. A caller
+that waits for the lock waits up to 190 seconds, so it reuses that result.
+A cache hit never asks again. A cached UNKNOWN stays up to 300 seconds.
 
 The nudge is a fixed text that starts with `Supervisor:`. Lupin sends it to the
 loop's pane ID with `herdr agent prompt`. A loop with no pane ID gets no nudge.
@@ -341,7 +351,8 @@ Herdr and SSH key access must work on both machines. A missing target makes
 
 Debriefs stay as files on the worker that wrote them. The agent also puts each
 debrief in Redis, with a digest. A digest is a short summary that a model writes
-(`src/lupin/digest.py`). `lupin route prose size-s` picks the model. A digest
+(`src/lupin/digest.py`). The digest code picks the model from the `prose` row.
+`lupin route prose size-s` prints a provider, an effort, and a tier. A digest
 says when data is missing. It never calls missing data an empty result. A period
 with no change gets no digest, and the page says "no changes". A digest is a
 short story with up to 3 pictures, not a PR list. Periodic debriefs use fixed
@@ -403,6 +414,20 @@ logs the key. A provider with no cached usage rows shows its note instead.
 Examples: "OpenCode Go API key expired" and "no OpenCode Go API key available".
 `lupin quota` shows the note in plain output and in `--json`. It does not
 publish a provider that has only notes.
+
+`lupin quota` gives the reason for each blocked account. Plain output prints
+`blocked by:` lines under the provider line. `--json` gives the same reasons in
+`block_reasons`, with one entry for each blocked login. The provider does not
+send a reason; Lupin sets every block with its own rules. An account is blocked
+when one of these is true:
+
+- A window is at 100% or more.
+- A window is at 95% or more, with 3 hours or more to reset.
+- The provider has a weekly target (Claude by default), and its 7-day window is
+  over its pace target or has no reset time, or the account has no 7-day row.
+
+Each window that blocks prints its own reason line, with the window name. A
+window that does not block also shows `BLOCKED`, but has no reason line.
 
 A provider can have more than one login, for example a free and a paid OpenAI
 account. `omp usage` reports each login. When a provider has more than one
@@ -509,6 +534,11 @@ the loop state directory. `.loop/loop-state.json` becomes `<repo>.json`, and
 keeps its earlier copy. The next `run` prompt names each copy that exists. Git
 deletes the other ignored files in the worktree, and Lupin does not keep them.
 
+If `.loop/loop-state.json` is a JSON array, the `<repo>.json` copy keeps only its
+last 100 entries. The worktree file is not changed. Other content, and an array
+that cannot be trimmed, is copied as it is. The next `run` prompt says to read
+only the last 50 entries of that copy.
+
 After removal, `stop` runs `git branch -d` on the run branch. Git refuses when
 the checkout HEAD does not contain the branch tip. The branch then stays, and
 `stop` prints its name. Delete it by hand after its work is merged. `git -C
@@ -543,8 +573,9 @@ not add controls that the current code cannot support.
 - `src/lupin/_lease_runtime.py`: `hold` and lease renewal, for both backends.
 - `src/lupin/review_dispatch.py`: picks which lock a routed model needs.
 - `src/lupin/pr_status.py`: `pr-status`. One read-only view of every open PR,
-  from one `gh pr list` call. It shows merge, checks, review, approval, claim,
-  comments, description, and reviewers.
+  from one `gh pr list` call, repeated while `mergeable` is UNKNOWN (`settle_merge`).
+  It shows merge, checks, review, approval, claim, comments, description, and
+  reviewers. The first line names the conflicting PRs.
 - `src/lupin/free_gate.py`: routes, then reserves the fleet `bmo` Redis slot for
   a `bmo:` pick before the pick is final. An `omlx/` pick takes the `omlx` slot
   with no wait.
@@ -629,7 +660,9 @@ HEAD`. It must print nothing.
    production when its latest formal review approves the current head SHA
    (`commit_id`), with a body that is not blank and no merge conflicts. A blank `APPROVE` does not
    count, and it clears an earlier approval. The repo's full gate, as its
-   `AGENTS.md` defines it, must also pass at that SHA. An approval of an older
+   `AGENTS.md` defines it, must also pass at that SHA. For a visual PR,
+   `skills/visual-evidence/scripts/pr-evidence-check.sh` must print `ok` at that
+   SHA. An approval of an older
    SHA still counts when every later change is trivial and unrelated to the
    reviewed code. Examples: a docs push, or a merge of `main` with no conflict
    that changes no file in the PR. Any other push after an approval needs a new

@@ -1,6 +1,6 @@
 """The `lupin` command-line entry point.
 
-Routing: classify work and choose a model and effort for each task.
+Routing: classify work and suggest a provider and effort for each task.
 Slots: coordinate leases so workers can share capacity safely.
 Dashboard: inspect quota, usage, machine health, and loop status.
 Fleet: join machines, dispatch loops, and manage remote actions.
@@ -662,7 +662,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {_version()}")
     sub = parser.add_subparsers(dest="cmd", required=True)
-    _route_args(sub.add_parser("route", help="pick a model or defer when quota blocks all options"))
+    _route_args(sub.add_parser("route", help="pick a provider or defer when quota blocks all options"))
     _classify_args(sub.add_parser("classify", help="sort an issue into (category, size)"))
     _fetch_models_args(
         sub.add_parser("fetch-models", help="fetch today's live model list and prices per subscription")
@@ -781,12 +781,14 @@ def _build_parser() -> argparse.ArgumentParser:
 
 def _cmd_route(args: argparse.Namespace) -> int:
     try:
-        result = route_mod.route(
-            args.category,
-            args.size,
-            bmo_available=args.bmo_available,
-            primary_effort=args.primary_effort,
-            excluded_providers=args.exclude_provider,
+        result = route_mod.suggestion(
+            route_mod.route(
+                args.category,
+                args.size,
+                bmo_available=args.bmo_available,
+                primary_effort=args.primary_effort,
+                excluded_providers=args.exclude_provider,
+            )
         )
     except route_mod.RouteInputError as err:
         print(f"lupin route: {err}", file=sys.stderr)
@@ -801,7 +803,7 @@ def _cmd_route(args: argparse.Namespace) -> int:
         )
         print(f"deferred: {result['reason']}{wait}")
     else:
-        print(f"{result['model']} {result['effort']}")
+        print(f"{result['provider']} {result['effort']} {result['tier']}")
     return 0
 
 
@@ -880,6 +882,25 @@ def _ago(fetched_at: str | None) -> str:
     return f"{minutes // 60}h ago"
 
 
+def _rows_by_account(rows: list[dict]) -> dict[str | None, list[dict]]:
+    accounts: dict[str | None, list[dict]] = {}
+    for row in rows:
+        accounts.setdefault(row.get("account"), []).append(row)
+    return accounts
+
+
+def _blocked_accounts(
+    accounts: dict[str | None, list[dict]], provider: str, now_ms: float
+) -> list[dict]:
+    """Each blocked account with its reasons, from the rules `account_state()` uses."""
+    found = []
+    for account, rows in accounts.items():
+        reasons = pace.block_reasons(rows, provider, now_ms)
+        if reasons:
+            found.append({"account": account, "reasons": reasons})
+    return found
+
+
 def _cmd_quota(args: argparse.Namespace) -> int:
     """Publish quota and this machine's 7-day totals, then print shared quota."""
     connection = _fleet_connection(args)
@@ -889,13 +910,21 @@ def _cmd_quota(args: argparse.Namespace) -> int:
         _print_auth_failed(exc, "the quota refresh", fleet=True)
         return 3
     usage_cache.refresh_snapshot(**connection)
+    now_ms = time.time() * 1000
     if args.json:
-        print(json.dumps(merged))
+        print(json.dumps({
+            provider: {
+                **entry,
+                "block_reasons": _blocked_accounts(
+                    _rows_by_account(entry.get("rows", [])), provider, now_ms
+                ),
+            }
+            for provider, entry in merged.items()
+        }))
         return 0
     if not merged:
         print("no quota data available yet -- run this on a machine with real provider credentials")
         return 0
-    now_ms = time.time() * 1000
     for provider in sorted(merged):
         entry = merged[provider]
         rows = entry.get("rows", [])
@@ -908,13 +937,15 @@ def _cmd_quota(args: argparse.Namespace) -> int:
         if not status_rows:
             print(f"{provider}: no quota data cached yet")
             continue
-        accounts: dict[str | None, list[dict]] = {}
-        for row in status_rows:
-            accounts.setdefault(row.get("account"), []).append(row)
+        accounts = _rows_by_account(status_rows)
         states = [pace.account_state(rows, provider, now_ms) for rows in accounts.values()]
         open_count, blocked_count, unknown_count = states.count("open"), states.count("blocked"), states.count("unknown")
         verdict = "usable" if open_count else "BLOCKED" if blocked_count else "unknown"
         print(f"{provider} accounts: {open_count} open, {blocked_count} blocked, {unknown_count} unknown -- provider {verdict}")
+        for blocked in _blocked_accounts(accounts, provider, now_ms):
+            prefix = f"{blocked['account']}: " if blocked["account"] else ""
+            for reason in blocked["reasons"]:
+                print(f"  blocked by: {prefix}{reason}")
         age = _ago(entry.get("fetched_at"))
         fetched_by = entry.get("fetched_by", "-")
         for row in real_rows:
@@ -1291,7 +1322,7 @@ def _format_place_table(result: dict) -> str:
 def _format_place_explain(result: dict) -> str:
     lines = [
         f"{result['task_label']} · {result['category_label']}, {result['size_label']}"
-        f" → {result['model']} {result['effort']} ({result['provider']})"
+        f" → {result['provider']} {result['effort']} {result['tier']}"
     ]
     quota = result["quota"]
     if quota and quota.get("windows"):
@@ -1318,8 +1349,9 @@ def _format_place_explain(result: dict) -> str:
     if result.get("downgraded_from"):
         prior = result["downgraded_from"]
         lines.append(
-            f"{prior['model']} {prior['effort']} was out of quota everywhere -- "
-            f"downgraded to {result['model']} {result['effort']} ({result['provider']})"
+            f"{prior['provider']} {prior['effort']} {prior['tier']} was out of "
+            f"quota everywhere -- downgraded to "
+            f"{result['provider']} {result['effort']} {result['tier']}"
         )
     elif result.get("wait_seconds") is not None:
         wait = place_mod.format_duration(result["wait_seconds"])
@@ -1372,7 +1404,7 @@ def _cmd_place(args: argparse.Namespace) -> int:
             wait = place_mod.format_duration(result["wait_seconds"])
             print(
                 f"every {result['provider']!r} machine is out of quota -- "
-                f"wait {wait}, same model ({result['model']})",
+                f"wait {wait}, same model",
                 file=sys.stderr,
             )
         elif result.get("reason"):

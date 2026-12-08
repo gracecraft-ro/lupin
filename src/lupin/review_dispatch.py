@@ -77,7 +77,7 @@ def decide(
         primary_effort=primary_effort,
         excluded_providers=excluded_providers,
     )
-    return {**choice, "plan": dispatch_plan(choice["model"], mode=mode)}
+    return {**route.suggestion(choice), "plan": dispatch_plan(choice["model"], mode=mode)}
 
 def _run_gh_json(args: list[str], *, repo: str | None = None, timeout: int = 60):
     """Run `gh <args> --json ...`, return (data, error).

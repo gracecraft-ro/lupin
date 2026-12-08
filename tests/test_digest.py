@@ -480,6 +480,7 @@ def _real_debrief(monkeypatch, listing):
     from lupin import debrief
 
     monkeypatch.setattr(debrief, "_list", lambda time_limit, args: listing)
+    monkeypatch.setattr(debrief, "_day_commits", lambda *args: ([], ""))
     start = datetime(2026, 10, 10, tzinfo=timezone.utc)
     return debrief.build_markdown("o/r", start, start + timedelta(hours=6), events=[], claimed=set(), period="6h")
 
@@ -493,7 +494,7 @@ def test_is_quiet_is_true_for_what_the_real_generator_writes_for_an_empty_period
 
 
 def test_is_quiet_is_false_when_the_generator_could_not_collect_the_data(monkeypatch):
-    # A gh time-out says nothing about what shipped. It must not read as "nothing changed".
+    # A gh time-out says nothing about what shipped. It must not read as quiet.
     assert not digest.is_quiet(_real_debrief(monkeypatch, (None, "gh time limit reached")))
 
 
@@ -501,21 +502,53 @@ def test_is_quiet_is_false_when_the_generator_could_not_collect_the_data(monkeyp
     "old, new",
     [
         ("## Shipped\n- None.", "## Shipped\n- PR #1: a fix (merged 2026-10-10T01:00:00Z, commit abc1234)"),
+        ("## Shipped\n- None.", "## Shipped\n- Commit 1111111: fix a (2026-10-10T01:00:00Z)"),
         ("## Shipped\n- None.", "## Shipped\n- None.\n- Not collected: gh time limit. Shipped: merged PR."),
-        ("## Follow-up tasks\n- None.", "## Follow-up tasks\n- #4: write the tests"),
-        ("## Follow-up tasks\n- None.", "## Follow-up tasks\n- Error 111 connecting to localhost:6379."),
+        ("## Follow-up tasks\n- None.", "## Follow-up tasks\n- Ledger unavailable: Error 111 connecting to localhost:6379."),
         ("## Risk\nDerived from GitHub facts and ledger decisions. Not checked against real ledger rows.\n- None.",
-         "## Risk\nDerived from GitHub facts and ledger decisions. Not checked against real ledger rows.\n- Decision: ship it"),
-        ("## Evidence\n- None.", "## Evidence\n- PR #3: ![PR 3 image](https://github.com/user-attachments/assets/x)"),
+         "## Risk\nDerived from GitHub facts and ledger decisions. Not checked against real ledger rows.\n"
+         "- Decisions not collected: ledger down."),
+        ("## Evidence\n- None.", "## Evidence\n- Not collected: gh time limit. Evidence: issue list."),
     ],
 )
-def test_is_quiet_is_false_when_anything_changed_or_is_missing(old, new):
+def test_is_quiet_is_false_when_a_commit_merge_or_gap_is_there(old, new):
     assert old in QUIET
     assert not digest.is_quiet(QUIET.replace(old, new))
 
 
+@pytest.mark.parametrize(
+    "old, new",
+    [
+        ("## Shipped\n- None.", "## Shipped\n- Issue #5: a closed issue (closed 2026-10-10T01:00:00Z)"),
+        ("## Follow-up tasks\n- None.", "## Follow-up tasks\n- #4: write the tests"),
+        ("## Risk\nDerived from GitHub facts and ledger decisions. Not checked against real ledger rows.\n- None.",
+         "## Risk\nDerived from GitHub facts and ledger decisions. Not checked against real ledger rows.\n"
+         "- PR #20: Red build (failing: test)\n- Decision: ship it"),
+        ("## Evidence\n- None.", "## Evidence\n- PR #3: ![PR 3 image](https://github.com/user-attachments/assets/x)"),
+    ],
+)
+def test_is_quiet_is_true_for_a_closed_issue_standing_risk_ledger_text_or_comments(old, new):
+    assert old in QUIET
+    assert digest.is_quiet(QUIET.replace(old, new))
+
+
 def test_is_quiet_is_false_for_text_with_no_sections():
     assert not digest.is_quiet("# Just a note\n\nSome text.\n")
+
+
+def test_a_failing_pr_and_ledger_text_alone_make_no_model_call(tmp_path, redis_port, flush_redis):
+    standing = (
+        QUIET.replace("## Follow-up tasks\n- None.", "## Follow-up tasks\n- #4: write the tests")
+        .replace("- None.\n\n## Opportunities", "- PR #20: Red build (failing: test)\n\n## Opportunities")
+    )
+    _write(tmp_path, "widgets", "20261010-120000-12h.md", standing)
+    calls = []
+
+    written = digest.sync(tmp_path, _kw(redis_port), machine="jesus", make=_fake_make(calls), now=NOW)
+
+    entry = digest.read_one("jesus", "widgets", "20261010-120000-12h.md", **_kw(redis_port))
+    assert (written, calls) == (0, [])
+    assert entry["quiet"] is True and entry["digest"] is None
 
 
 def test_sync_publishes_a_quiet_debrief_without_a_model_call_or_a_digest(tmp_path, redis_port, flush_redis):
@@ -881,6 +914,18 @@ def test_a_12h_or_7d_window_gets_a_digest(tmp_path, redis_port, flush_redis, nam
 
     assert calls == [("widgets", name)]
     assert digest.read_one("jesus", "widgets", name, **_kw(redis_port))["digest"]
+
+
+def test_a_window_with_only_a_direct_commit_gets_a_digest(tmp_path, redis_port, flush_redis):
+    name = "20261010-120000-12h.md"
+    _write(tmp_path, "widgets", name, QUIET.replace("## Shipped\n- None.", "## Shipped\n- Commit 1111111: fix a (2026-10-10T01:00:00Z)"))
+    calls = []
+
+    written = digest.sync(tmp_path, _kw(redis_port), machine="jesus", make=_fake_make(calls), now=NOW)
+
+    entry = digest.read_one("jesus", "widgets", name, **_kw(redis_port))
+    assert (written, calls) == (1, [("widgets", name)])
+    assert entry["digest"] and entry["quiet"] is False
 
 
 def test_a_daily_owner_blocked_report_gets_a_digest_without_becoming_record_only(

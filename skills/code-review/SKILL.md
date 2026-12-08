@@ -135,6 +135,8 @@ An `APPROVE` review body must contain:
 - Each author claim from the PR or the issue, for example "tests pass". Give the
   command or `file:line` that checked it.
 - The gate at the head SHA: the command, and its pass and fail counts.
+- The `pr-evidence-check.sh` line for the PR: `ok` or `n/a`. A `FAIL` blocks
+  the approval.
 
 A blank body is not an approval. The newest formal review decides, so a blank
 `APPROVE` also clears an earlier approval at the head. Do not post one.

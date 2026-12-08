@@ -463,17 +463,22 @@ the machine, repo, file name, the debrief text, the digest, the model that wrote
 it, an error text, a try count, and the publish time. Screenshot links in the
 text are replaced with plain words. Redis holds no images.
 
-A standard debrief is quiet when Shipped, Follow-up tasks, Risk and Evidence
-each hold only `- None.`. The owner-blocked report is quiet only when its
-Owner-blocked issues, Pull requests waiting for owner merge, and Data gaps
-sections each hold only `- None.`. A gap is never "None". A quiet entry has
-`quiet: true`, no model call is made, and the Debriefs page shows "no changes".
+A standard debrief is quiet when its window has no commit on the default branch
+and no merged PR. Closed issues, standing Risk items, ledger text and comments
+are not changes. Only the Shipped, Follow-up tasks, Risk and Evidence sections
+are checked. A debrief that lacks one of them, or has a missing-data line in
+one of them, is never quiet. Opportunities is not checked. The
+owner-blocked report is quiet only when its Owner-blocked issues, Pull requests
+waiting for owner merge, and Data gaps sections each hold only `- None.`. A gap
+is never "None". A quiet entry has `quiet: true`, no model call is made, and the
+Debriefs page shows "No summary for this period".
 
 A standard model call writes a short story with a title, a few themes and up to
 3 pictures. It is not a list of pull requests. A picture must be a GitHub
 attachment that the debrief itself holds. The page shows it through `/image`.
 The model gets no tools and no MCP servers, because the text can hold PR titles
-that other people wrote. `lupin route prose size-s` picks a model. The digest
+that other people wrote. The digest code picks the model from the `prose` row.
+`lupin route prose size-s` shows only the provider. The digest
 tries bmo first, then `opencode-go/deepseek-v4.1-flash`, then Claude (`Haiku`).
 It reserves the fleet `bmo` slot and waits up to 300 s, because bmo can sleep.
 Between bmo and DeepSeek, it tries the Mac (`omlx/`) if `/health` returns 200

@@ -15,7 +15,7 @@ its own Git worktree in the loop state directory. See [State](user-guide.md#stat
 | Read the latest events                                                                               | `lupin ledger read OWNER/REPO --json`               |
 | Rank open issues (`--repo` is the checkout folder name under `LUPIN_LOOP_CODE_DIR`, default `/code`) | `lupin roadmap --repo lupin --stage all --json`     |
 | Show dependencies                                                                                    | `lupin roadmap --repo lupin --dag`                  |
-| Select a model and a machine                                                                         | `lupin place N --explain`                           |
+| Select a provider and a machine                                                                      | `lupin place N --explain`                           |
 | Show provider quota                                                                                  | `lupin quota`                                       |
 | Show every open PR in one view                                                                       | `lupin pr-status`                                   |
 | Claim an issue                                                                                       | `lupin claim OWNER/REPO#N --holder SESSION`         |
@@ -84,7 +84,8 @@ goes to upstream `main`. In this repo:
 5. The reviewer posts each verdict on the PR.
 6. The owner merges. A PR is ready for production when its latest formal review
    is an approval at the current head SHA with a body that is not blank, and the
-   repo's full gate passes at that SHA. An approval of an older SHA still counts
+   repo's full gate passes at that SHA. For a visual PR, the evidence check
+   (`pr-evidence-check.sh`) must print `ok` at that SHA. An approval of an older SHA still counts
    when every later change is trivial and unrelated to the reviewed code.
    A blank `APPROVE` does not count, and it
    clears an earlier approval. A loop never merges on `origin`. A worker or

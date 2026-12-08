@@ -34,10 +34,11 @@ class DispatchPlanTests(unittest.TestCase):
 
 
 class DecideTests(unittest.TestCase):
-    def test_small_coding_issue_has_model_effort_and_plan(self):
+    def test_small_coding_issue_has_provider_effort_and_plan(self):
         # No injected tiers dict -- decide() uses the configured model-tier file.
         result = review_dispatch.decide("coding", "size-xs")
-        self.assertIn("model", result)
+        self.assertIn("provider", result)
+        self.assertNotIn("model", result)
         self.assertIn("effort", result)
         self.assertIn("plan", result)
 
@@ -46,7 +47,7 @@ class DecideTests(unittest.TestCase):
             "coding", "size-xs", bmo_available=False, mode="same-unit"
         )
         self.assertEqual(result["plan"], "same_unit")
-        self.assertNotIn(":", result["model"])
+        self.assertNotEqual(result["provider"], "bmo")
 
 
 class MainCliTests(unittest.TestCase):
@@ -61,7 +62,8 @@ class MainCliTests(unittest.TestCase):
         payload = json.loads(buf.getvalue())
         self.assertEqual(payload["category"], "coding")
         self.assertEqual(payload["size"], "size-m")
-        self.assertIn("model", payload)
+        self.assertIn("provider", payload)
+        self.assertNotIn("model", payload)
         self.assertIn("plan", payload)
 
     def test_cli_excludes_providers_from_review_routing(self):
@@ -86,7 +88,7 @@ class MainCliTests(unittest.TestCase):
 
         self.assertEqual(rc, 0)
         payload = json.loads(buf.getvalue())
-        self.assertEqual(payload["model"], "openai-codex/gpt-6-sol")
+        self.assertEqual(payload["provider"], "openai")
         self.assertEqual(payload["plan"], "same_unit")
 
     def test_unknown_category_prints_one_line_and_exits_2(self):

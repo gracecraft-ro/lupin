@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Add captions and layouts to visual evidence. Needs ffmpeg and ffprobe.
 
-Run it in the dev shell. It puts ffmpeg, fontconfig (fc-match), node, rsvg-convert, and the DejaVu faces on PATH:
+Run it in a shell with ffmpeg, fontconfig (fc-match), node, rsvg-convert, pdftoppm, and the DejaVu faces. SKILL.md, Scripts, has the command:
 
   nix develop -c python3 scripts/visual_evidence.py pair \
     before.png after.png --title "Save button" \
@@ -23,6 +23,8 @@ Run it in the dev shell. It puts ffmpeg, fontconfig (fc-match), node, rsvg-conve
     after.pdf --before before.pdf --title "Print, before and after" --out pdf.png
 
 Each command prints one line: wrote PATH WIDTHxHEIGHT bytes=N
+pair also writes the share of pixels that differ on the picture, and prints a
+second line: pixel_diff=P% differing=N compared=M
 Open the file and check it. The script does not judge the picture.
 """
 
@@ -104,7 +106,7 @@ def die(message):
 
 def need(tool):
     if shutil.which(tool) is None:
-        die(f"{tool} not found. Run through: nix shell nixpkgs#ffmpeg -c python3 ...")
+        die(f"{tool} not found. Run in a shell with the tools. See SKILL.md, Scripts.")
 
 
 def checked_input(path):
@@ -144,7 +146,7 @@ def font_file(spec):
     chosen, _, path = result.stdout.partition("\t")
     if family.lower() not in (name.strip().lower() for name in chosen.split(",")):
         die(
-            f"font {family!r} is not installed. fontconfig chose {chosen!r}. Pass --font PATH.ttf"
+            f"font {family!r} is not installed. fontconfig chose {chosen!r}. Pass --font PATH.ttf, or run in a shell with the DejaVu faces (SKILL.md, Scripts)."
         )
     return path.strip()
 
@@ -282,8 +284,8 @@ def caption_draw(font, name, size, x, y, colour=None):
         colour = CAPTION_INK
     # expansion=none: % and \ in the text are plain characters, not drawtext escapes.
     return (
-        f"drawtext={font_option(font)}:textfile={name}:x={x}:y={y}:"
-        f"fontsize={size}:fontcolor={colour}:line_spacing={LINE_GAP}:expansion=none"
+        f"drawtext={font_option(font)}:textfile={name}:x={x}:y={y}:expansion=none:"
+        f"fontsize={size}:fontcolor={colour}:line_spacing={LINE_GAP}"
     )
 
 
@@ -410,6 +412,53 @@ def panel_chain(height, label, size, nominal, font):
     )
 
 
+def rgb_pixels(path, crop, width, height):
+    """Return the raw rgb24 bytes of an image, after the crop."""
+    # Convert first. A crop of a subsampled format can move by one pixel.
+    chain = ",".join(["format=rgb24", crop_filter(crop)]).rstrip(",")
+    result = subprocess.run(
+        ["ffmpeg", "-hide_banner", "-loglevel", "error", "-i", path, "-vf", chain,
+         "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+        capture_output=True,
+    )
+    if result.returncode != 0 or len(result.stdout) != width * height * 3:
+        die(f"cannot read the pixels of {path}:\n" + result.stderr.decode(errors="replace").strip())
+    return result.stdout
+
+
+def pixel_diff(first, second):
+    """Return (differing, compared) pixel counts for two (rgb24 bytes, width, height) images.
+
+    The images align at the top left. A pixel in only one image differs.
+    A pixel in neither image is not counted.
+    """
+    (a, w1, h1), (b, w2, h2) = first, second
+    width, height = min(w1, w2), min(h1, h2)  # the shared area
+    compared = w1 * h1 + w2 * h2 - width * height
+    differing = compared - width * height
+    for y in range(height):
+        row_a = a[y * w1 * 3 : (y * w1 + width) * 3]
+        row_b = b[y * w2 * 3 : (y * w2 + width) * 3]
+        if row_a == row_b:
+            continue
+        # XOR the rows, then OR the three channels. A zero byte is an equal pixel.
+        xor = int.from_bytes(row_a, "big") ^ int.from_bytes(row_b, "big")
+        xor = xor.to_bytes(width * 3, "big")
+        red, green, blue = (int.from_bytes(xor[c::3], "big") for c in range(3))
+        differing += width - (red | green | blue).to_bytes(width, "big").count(0)
+    return differing, compared
+
+
+def format_percent(differing, compared):
+    """Two decimals. Only no difference shows 0.00%, and only a full difference 100.00%."""
+    text = f"{100 * differing / compared:.2f}"
+    if differing and text == "0.00":
+        return "<0.01%"
+    if differing < compared and text == "100.00":
+        return ">99.99%"
+    return text + "%"
+
+
 def cmd_pair(args, folder):
     before = checked_input(args.before)
     after = checked_input(args.after)
@@ -418,8 +467,16 @@ def cmd_pair(args, folder):
     (w1, h1), (w2, h2) = (cropped_size(probe(path), crop) for path in (before, after))
     height = max(h1, h2)  # nothing is scaled; the shorter panel gets canvas below it
     row_w = (w1 + 2) + PAIR_GAP + (w2 + 2)  # +2 for each 1 px frame
-    canvas_w = row_w + 2 * MARGIN
     title_size, caption_size, nominal = type_sizes(args.size)
+    differing, compared = pixel_diff(
+        (rgb_pixels(before, crop, w1, h1), w1, h1),
+        (rgb_pixels(after, crop, w2, h2), w2, h2),
+    )
+    percent = format_percent(differing, compared)
+    diff_line = f"{percent} of pixels differ"
+    # Narrow panels: widen the picture, so the line is not cut.
+    content_w = max(row_w, ink_width(diff_line, args.faces["label"], nominal, folder) + PAD)
+    canvas_w = content_w + 2 * MARGIN
     panel_w = min(w1, w2)
     size = fit_label_size(
         ["Before", "After"], panel_w, nominal, args.faces["label"], folder
@@ -439,8 +496,16 @@ def cmd_pair(args, folder):
         # Overlay in RGB. The default YUV round trip shifts colours and drops the frame.
         after_part = f"[1:v]{crop_part}null[pic];[pic][2:v]overlay=0:0:format=rgb,format=rgb24,"
         legend = [f"{number}. {text}" for number, (_, _, text) in enumerate(marks, start=1)]
-        panel_h = height + 2 + label_band(nominal)  # frame and label strip included
-        extra = legend_filters(legend, row_w, panel_h, args.faces, folder, caption_size)
+        # frame, label strip, and difference line included
+        panel_h = height + 2 + 2 * label_band(nominal)
+        extra = legend_filters(legend, content_w, panel_h, args.faces, folder, caption_size)
+    name = write_text(folder, "diff.txt", diff_line)
+    diff_y = height + 2 + label_band(nominal) + LABEL_PAD
+    diff_filters = [
+        f"pad={content_w}:ih+{label_band(nominal)}:0:0:{CANVAS}",
+        caption_draw(args.faces["label"], name, nominal, 0, diff_y, LABEL_INK)
+        + ":y_align=font",
+    ]
     chain = (
         f"[0:v]{crop_part}{panel_chain(height, 'Before', size, nominal, args.faces['label'])}[a];"
         f"{after_part}{panel_chain(height, 'After', size, nominal, args.faces['label'])}[b];"
@@ -449,10 +514,13 @@ def cmd_pair(args, folder):
     )
     run_ffmpeg(
         inputs,
-        output_args(",".join([chain, *extra, canvas_pad(top), *head]), out, args.fps),
+        output_args(
+            ",".join([chain, *diff_filters, *extra, canvas_pad(top), *head]), out, args.fps
+        ),
         folder,
     )
     report(out)
+    print(f"pixel_diff={percent} differing={differing} compared={compared}")
 
 
 def cmd_gif(args, folder):
@@ -540,7 +608,7 @@ def make_sheet(items, args, out, folder, row_heads=None, legend=None):
         # y_align=font puts every label on one baseline. The default aligns each string's own ink top,
         # so a label with no ascenders, such as "sea", sat high.
         texts = [
-            f"drawtext={font_option(args.faces['label'])}:textfile={name}:expansion=none:x=0:y={head_band + LABEL_PAD}:y_align=font:"
+            f"drawtext={font_option(args.faces['label'])}:textfile={name}:x=0:y={head_band + LABEL_PAD}:expansion=none:y_align=font:"
             f"fontsize={size}:fontcolor={LABEL_INK}"
         ]
         chains.append(
