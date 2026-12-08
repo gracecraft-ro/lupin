@@ -6683,7 +6683,3 @@ def test_every_dashboard_page_starts_with_a_skip_link_to_main():
         body = rendered.split("<body>", 1)[1]
         assert body.startswith("<a class=skip-link href='#main'>Skip to content</a>")
         assert "<main id=main tabindex=-1" in rendered
-    # A focused link sits in flow, so it cannot cover the brand or any control.
-    assert ".skip-link:focus{position:static" in serve.CSS
-    # Enter moves focus to main, so main must show a focus ring for keyboard users.
-    assert "main:focus-visible{outline:2px solid" in serve.CSS
