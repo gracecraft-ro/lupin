@@ -2472,6 +2472,53 @@ def _run_with_worktree(monkeypatch, tmp_path: Path, make_checkout):
     return checkout, Path(metadata["worktree"]), writes
 
 
+def test_stop_force_keeps_the_worktree_until_herdr_can_close_the_workspace(
+    monkeypatch, tmp_path: Path, make_checkout
+):
+    _, worktree, writes = _run_with_worktree(monkeypatch, tmp_path, make_checkout)
+    metadata = loop_runtime._read_metadata("widgets")
+    metadata.update(workspace_id="workspace-1", pane_id="pane-1")
+    monkeypatch.setattr(loop_runtime, "_read_metadata", lambda repo: dict(metadata))
+    find_workspace = loop_runtime._find_workspace
+    commands = []
+
+    def busy(*args):
+        raise loop_runtime.HerdrError("Herdr is busy")
+
+    def run(argv, **kwargs):
+        commands.append(argv)
+        return (0, "active") if "is-active" in argv else (0, "")
+
+    monkeypatch.setattr(loop_runtime, "_find_workspace", busy)
+    monkeypatch.setattr(loop_runtime, "_run", run)
+
+    loop_runtime.stop_loop("widgets", force=True)
+
+    assert any("stop" in argv for argv in commands)
+    assert worktree.is_dir()
+    assert writes[-1]["worktree"] == str(worktree)
+    assert writes[-1]["branch"] == metadata["branch"]
+    assert writes[-1]["workspace_id"] == metadata["workspace_id"]
+    assert writes[-1]["pane_id"] == metadata["pane_id"]
+    assert writes[-1]["state"] == "needs_attention"
+    monkeypatch.setattr(loop_runtime, "_read_metadata", lambda repo: dict(writes[-1]))
+    monkeypatch.setattr(loop_runtime, "_session_running", lambda session: False)
+    monkeypatch.setattr(loop_runtime, "_run", lambda argv, **kwargs: (0, "inactive"))
+
+    started, _ = loop_runtime.start_loop("widgets", platform="omp")
+
+    assert not started
+    assert worktree.is_dir()
+    monkeypatch.setattr(loop_runtime, "_find_workspace", find_workspace)
+
+    loop_runtime.stop_loop("widgets", force=True)
+
+    assert not worktree.exists()
+    assert writes[-1]["state"] == "stopped"
+    assert writes[-1]["workspace_id"] is None
+    assert writes[-1]["pane_id"] is None
+
+
 @pytest.mark.parametrize("change", ["untracked", "modified"])
 def test_stop_keeps_a_worktree_that_has_changes(
     monkeypatch, tmp_path: Path, make_checkout, change: str

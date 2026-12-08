@@ -2858,6 +2858,15 @@ def stop_loop(repo: str, *, force: bool = False, grace: float = HANDOFF_GRACE_S)
                 raise LoopError(output or f"could not stop Lupin worker for {repo}")
             stop_exit_code = rc
             _log_event(repo, metadata, "worker_stop", outcome="stopped", exit_code=rc)
+        if handoff_outcome == "herdr_unreadable":
+            metadata["reason"] = "herdr_unreadable"
+            _set_loop_state(repo, metadata, "needs_attention", forced=force)
+            return (
+                f"stopped {repo} worker"
+                + herdr_note
+                + "; worktree and workspace IDs kept for review; "
+                + f"run lupin stop {repo} after Herdr answers to finish"
+            )
         try:
             legacy_empty = session != SESSION_NAME and not _workspaces(session)
         except HerdrError:

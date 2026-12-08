@@ -334,8 +334,12 @@ workspace, and stops the worker. Then it removes the run's worktree and branch
 if git allows it (see "State"). If the wait ends first, `stop` continues and
 says so. If Herdr cannot send the request, `stop` closes nothing and exits
 non-zero. One cause is an agent that waits for an answer. Use `--force` to stop
-at once, without a handoff. A remote `stop` can take longer than `--wait`. Then
-it exits with code 4. The dashboard Stop button always uses `--force`.
+at once, without a handoff. If Herdr cannot be read, `--force` stops only the
+worker. Lupin keeps the worktree, branch, workspace ID, and pane ID, and saves
+`needs_attention`. A new run stays blocked. After Herdr answers, run `stop`
+again to close the workspace and finish cleanup. A remote `stop` can take
+longer than `--wait`. Then it exits with code 4. The dashboard Stop button
+always uses `--force`.
 
 `attach` never uses the queue. It opens Herdr here, or connects to the remote
 Herdr server over SSH. `--print` shows the command instead of running it. Remote
