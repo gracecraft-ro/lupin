@@ -107,27 +107,67 @@ def _weekly_ceiling(provider: str) -> int:
     return CLAUDE_WEEKLY_BLOCK_PCT if provider == "claude" else RESERVE_PCT
 
 
+def _pct_texts(*values: float) -> list[str]:
+    """Percent texts for a reason, with one shared precision.
+
+    Starts at two decimals and adds more only when needed. Each text must
+    keep the facts: distinct values print distinct texts, and a value
+    under 100 never prints 100. `repr` is exact, so it is the last resort.
+    """
+    for digits in range(2, 16):
+        texts = [f"{value:.{digits}f}" for value in values]
+        if len(set(texts)) == len(texts) and all(
+            (value >= 100) == (float(text) >= 100)
+            for value, text in zip(values, texts)
+        ):
+            return texts
+    return [repr(value) for value in values]
+
+
+def _window_block_reason(
+    row: dict, now_ms: float, weekly_targets: dict[str, float]
+) -> str | None:
+    """Why one quota window blocks use, or None when it does not."""
+    used_pct = row["used_pct"]
+    provider = row.get("provider")
+    duration = row.get("duration")
+    label = duration.label if isinstance(duration, QuotaDuration) else str(duration)
+    if duration == QuotaDuration.WEEKLY and provider in weekly_targets:
+        resets_at = row.get("resets_at")
+        if not isinstance(resets_at, (int, float)):
+            return f"{label}: no reset time, so the pace cannot be checked"
+        duration_ms = duration.milliseconds
+        elapsed_ms = max(0, min(duration_ms, duration_ms - (resets_at - now_ms)))
+        ceiling = _weekly_ceiling(provider)
+        daily_pct = weekly_targets[provider]
+        target_pct = min(ceiling, daily_pct * elapsed_ms / DAY_MS)
+        if used_pct > target_pct:
+            used_text, target_text = _pct_texts(used_pct, target_pct)
+            (daily_text,) = _pct_texts(daily_pct)
+            return (
+                f"{label}: {used_text}% used, over the {target_text}% pace target "
+                f"({elapsed_ms / DAY_MS:.2f} days elapsed, {daily_text}%/day)"
+            )
+        return None
+    if used_pct >= 100:
+        (used_text,) = _pct_texts(used_pct)
+        return f"{label}: {used_text}% used, limit reached"
+    if used_pct >= RESERVE_PCT:
+        remaining_ms = row["resets_at"] - now_ms
+        if remaining_ms >= RESERVE_GRACE_MS:
+            (used_text,) = _pct_texts(used_pct)
+            return (
+                f"{label}: {used_text}% used, reset in {remaining_ms / 3_600_000:.1f} h "
+                f"(blocked until 3 h before reset)"
+            )
+    return None
+
+
 def _window_blocked(
     row: dict, now_ms: float, weekly_targets: dict[str, float]
 ) -> bool:
     """True when one quota window is over its target or reserve."""
-    used_pct = row["used_pct"]
-    provider = row.get("provider")
-    duration = row.get("duration")
-    if duration == QuotaDuration.WEEKLY and provider in weekly_targets:
-        resets_at = row.get("resets_at")
-        if not isinstance(resets_at, (int, float)):
-            return True
-        duration_ms = duration.milliseconds
-        elapsed_ms = max(0, min(duration_ms, duration_ms - (resets_at - now_ms)))
-        ceiling = _weekly_ceiling(provider)
-        target_pct = min(ceiling, weekly_targets[provider] * elapsed_ms / DAY_MS)
-        return used_pct > target_pct
-    if used_pct >= 100:
-        return True
-    if used_pct >= RESERVE_PCT:
-        return (row["resets_at"] - now_ms) >= RESERVE_GRACE_MS
-    return False
+    return _window_block_reason(row, now_ms, weekly_targets) is not None
 
 
 def _accounts(
@@ -140,18 +180,44 @@ def _accounts(
     return list(accounts.values())
 
 
-def _account_blocked(
+def _account_block_reasons(
     account_rows: list[dict], now_ms: float, weekly_targets: dict[str, float]
-) -> bool:
+) -> list[str]:
+    """Every reason one account is blocked. Empty when it is open."""
     provider = account_rows[0].get("provider")
+    reasons = []
     if provider in weekly_targets and not any(
         row.get("duration") == QuotaDuration.WEEKLY for row in account_rows
     ):
-        return True
-    return any(
-        _window_blocked(row, now_ms, weekly_targets)
-        for row in account_rows
-    )
+        reasons.append("no 7 days window row, so the pace cannot be checked")
+    for row in account_rows:
+        reason = _window_block_reason(row, now_ms, weekly_targets)
+        if reason is not None:
+            reasons.append(reason)
+    return reasons
+
+
+def _account_blocked(
+    account_rows: list[dict], now_ms: float, weekly_targets: dict[str, float]
+) -> bool:
+    return bool(_account_block_reasons(account_rows, now_ms, weekly_targets))
+
+
+def block_reasons(
+    rows: list[dict],
+    provider: str,
+    now_ms: float,
+    *,
+    weekly_targets: dict[str, float] | None = None,
+) -> list[str]:
+    """Why one account's rows block `provider`. Empty when it is open or unknown.
+
+    Uses the same rules as `account_state()`, so a reason exists exactly
+    when the account is blocked.
+    """
+    targets = _weekly_targets(weekly_targets)
+    usable = _usable_rows(rows, provider, targets)
+    return _account_block_reasons(usable, now_ms, targets) if usable else []
 
 
 def account_state(

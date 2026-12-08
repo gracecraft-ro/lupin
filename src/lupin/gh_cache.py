@@ -163,6 +163,8 @@ def _fetch_and_publish(
     client,
     *,
     single_flight: bool = False,
+    lock_wait: float = LOCK_WAIT,
+    lock_ttl: float = LOCK_TTL,
 ) -> tuple[Any, str | None]:
     """Run `fetch_fn` under the shared `gh-lock` key and publish the
     result. Only one machine fetches a given repo's key at a time, so the
@@ -183,12 +185,12 @@ def _fetch_and_publish(
     holder = uuid.uuid4().hex
 
     locked = False
-    deadline = time.monotonic() + LOCK_WAIT
+    deadline = time.monotonic() + lock_wait
     try:
         while True:
             locked = bool(
                 _call(
-                    lambda: client.set(lock_key, holder, nx=True, px=int(LOCK_TTL * 1000))
+                    lambda: client.set(lock_key, holder, nx=True, px=int(lock_ttl * 1000))
                 )
             )
             if locked or time.monotonic() >= deadline:
@@ -237,6 +239,8 @@ def cached_gh_json(
     fetch_fn: Callable[[], tuple[Any, str | None]],
     *,
     connection: dict | None = None,
+    lock_wait: float = LOCK_WAIT,
+    lock_ttl: float = LOCK_TTL,
 ) -> tuple[Any, str | None]:
     """Return `fetch_fn()`'s result, either from the shared cache or from a
     live `gh` call. The canonical fetcher always fetches on a miss. Every
@@ -257,6 +261,9 @@ def cached_gh_json(
     `error` is falsy; a failed fetch is never cached, so the next caller
     (which might be able to reach `gh` where this one couldn't) gets a real
     retry instead of a cached failure.
+
+    `lock_wait` is how long a caller waits for the lock. `lock_ttl` is how long
+    the lock lasts. A slow `fetch_fn` needs both longer than its run time.
     """
     connection = _resolve(connection)
     client = _client(connection)
@@ -294,7 +301,8 @@ def cached_gh_json(
     # live, or when no machine is pinned. The lock lets one caller fetch.
     # Only with no pinned machine does a loser get an error, not a fetch.
     return _fetch_and_publish(
-        owner, name, cache_key, fetch_fn, client, single_flight=pinned is None
+        owner, name, cache_key, fetch_fn, client, single_flight=pinned is None,
+        lock_wait=lock_wait, lock_ttl=lock_ttl,
     )
 
 

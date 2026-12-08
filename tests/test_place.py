@@ -18,7 +18,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 import redis as redis_lib
 
-from lupin import cli, machines, place, quota
+from lupin import cli, machines, place, quota, route
 
 
 _AMBIENT_ENV_VARS = (
@@ -86,27 +86,35 @@ _CLAUDE_QUOTA = {"claude": {"pct_left": 62.0, "resets_at": 1_800_000_000_000, "s
 
 
 def test_provider_for_model_maps_claude_models():
-    assert place.provider_for_model("sonnet") == "claude"
-    assert place.provider_for_model("opus") == "claude"
+    assert route.provider_for_model("sonnet") == "claude"
+    assert route.provider_for_model("opus") == "claude"
     # fable runs in Claude Code: the 2026-10-08 fetch-models snapshot lists
     # claude-fable-5-1 under the claude subscription, and the coding index
     # labels it "Claude Code | Fable 5.1". Mapping it to opencode-go gated
     # the fleet's most expensive model on the wrong account's quota.
-    assert place.provider_for_model("fable") == "claude"
+    assert route.provider_for_model("fable") == "claude"
 
 
 def test_provider_for_model_maps_subscription_prefixed_models():
-    assert place.provider_for_model("opencode-go/glm-5.3") == "opencode-go"
-    assert place.provider_for_model("openai/gpt-6-luna") == "openai"
+    assert route.provider_for_model("opencode-go/glm-5.3") == "opencode-go"
+    assert route.provider_for_model("openai/gpt-6-luna") == "openai"
 
 
 def test_provider_for_model_maps_bmo_and_local_prefixes():
-    assert place.provider_for_model("bmo:qwen3.8-flash-next") == "bmo"
-    assert place.provider_for_model("local:deepseek-v4-flash-0731") == "local"
+    assert route.provider_for_model("bmo:qwen3.8-flash-next") == "bmo"
+    assert route.provider_for_model("local:deepseek-v4-flash-0731") == "local"
 
 
-def test_provider_for_model_falls_back_to_the_model_name():
-    assert place.provider_for_model("some-future-model") == "some-future-model"
+def test_provider_for_model_keeps_the_model_name_for_unmapped_models():
+    # Quota checks and --exclude-provider need the real name.
+    assert route.provider_for_model("some-future-model") == "some-future-model"
+
+
+def test_suggestion_labels_an_unmapped_model_as_unmapped():
+    result = route.suggestion(
+        {"model": "some-future-model", "effort": "high", "tier": "tier0"}
+    )
+    assert result == {"provider": "unmapped", "effort": "high", "tier": "tier0"}
 
 
 def test_format_duration():
@@ -198,7 +206,7 @@ def test_place_picks_the_machine_with_more_free_slots(redis_port, flush_redis):
 
     # No labels on this synthetic issue -> classify() falls back to
     # size-? -> tier2 -> "sonnet" (model-tiers.json's "coding" row).
-    assert result["model"] == "sonnet"
+    assert "model" not in result
     assert result["provider"] == "claude"
     assert result["pick"] == "mac-studio"
     by_name = {c["name"]: c for c in result["candidates"]}
@@ -270,7 +278,7 @@ def test_place_counts_an_offline_machine_without_a_reading_as_offline(
     # has no key and is offline: it counts as offline, not as no_key.
     monkeypatch.setattr(
         place.route_mod, "route",
-        lambda *a, **kw: {"model": "opencode-go/glm-5.3", "effort": "high"},
+        lambda *a, **kw: {"tier": "tier1", "model": "opencode-go/glm-5.3", "effort": "high"},
     )
     _write_machine(
         redis_port, "ghost-no-key",
@@ -349,12 +357,14 @@ def test_place_reports_a_wait_without_filtering_machines(redis_port, flush_redis
     _write_machine(redis_port, "mac-studio", quota=_CLAUDE_QUOTA)
     monkeypatch.setattr(
         place.route_mod, "route",
-        lambda *a, **kw: {"model": "opus", "effort": "high", "wait_seconds": 295.0},
+        lambda *a, **kw: {
+            "tier": "tier2", "model": "opus", "effort": "high", "wait_seconds": 295.0,
+        },
     )
 
     result = place.place("retry backoff", _kw(redis_port))
 
-    assert result["model"] == "opus"
+    assert "model" not in result
     assert result["provider"] == "claude"
     assert result["pick"] is None
     assert result["downgraded_from"] is None
@@ -371,6 +381,7 @@ def test_place_does_not_select_machine_for_unknown_quota_reset(
         place.route_mod,
         "route",
         lambda *a, **kw: {
+            "tier": "tier2",
             "model": "opus",
             "effort": "high",
             "wait_seconds": None,
@@ -394,6 +405,7 @@ def test_cli_place_reports_unknown_quota_reset_reason(
         place.route_mod,
         "route",
         lambda *a, **kw: {
+            "tier": "tier2",
             "model": "opus",
             "effort": "high",
             "wait_seconds": None,
@@ -427,17 +439,20 @@ def test_place_reports_routes_downgrade_and_ranks_the_new_provider(redis_port, f
     monkeypatch.setattr(
         place.route_mod, "route",
         lambda *a, **kw: {
+            "tier": "tier1",
             "model": "sonnet",
             "effort": "medium",
-            "downgraded_from": {"model": "bmo:qwen3.8-flash-next", "effort": "low"},
+            "downgraded_from": {
+                "tier": "tier0", "model": "bmo:qwen3.8-flash-next", "effort": "low",
+            },
         },
     )
 
     result = place.place("small bmo task", _kw(redis_port))
 
-    assert result["model"] == "sonnet"
+    assert "model" not in result
     assert result["provider"] == "claude"
-    assert result["downgraded_from"] == {"model": "bmo:qwen3.8-flash-next", "effort": "low"}
+    assert result["downgraded_from"] == {"provider": "bmo", "effort": "low", "tier": "tier0"}
     assert result["wait_seconds"] is None
     assert result["pick"] == "claude-backup"
 
@@ -465,7 +480,7 @@ def test_place_skips_a_machine_that_cannot_read_the_providers_quota(
     """
     monkeypatch.setattr(
         place.route_mod, "route",
-        lambda *a, **kw: {"model": "opencode-go/glm-5.3", "effort": "high"},
+        lambda *a, **kw: {"tier": "tier1", "model": "opencode-go/glm-5.3", "effort": "high"},
     )
     _write_machine(
         redis_port, "no-opencode-key",
@@ -481,7 +496,7 @@ def test_place_skips_a_machine_that_cannot_read_the_providers_quota(
 
     result = place.place("fix the retry backoff", _kw(redis_port))
 
-    assert result["model"] == "opencode-go/glm-5.3"
+    assert "model" not in result
     assert result["provider"] == "opencode-go"
     assert result["pick"] == "opencode-box"
     assert [c["name"] for c in result["candidates"]] == ["opencode-box"]
@@ -493,7 +508,7 @@ def test_place_counts_a_read_failure_apart_from_a_missing_key(
 ):
     monkeypatch.setattr(
         place.route_mod, "route",
-        lambda *a, **kw: {"model": "opencode-go/glm-5.3", "effort": "high"},
+        lambda *a, **kw: {"tier": "tier1", "model": "opencode-go/glm-5.3", "effort": "high"},
     )
     _write_machine(
         redis_port, "flaky",
@@ -521,7 +536,7 @@ def test_place_picks_a_machine_for_bmo_without_a_quota_row(redis_port, flush_red
 
     result = place.place("write a haiku about retries", _kw(redis_port))
 
-    assert result["model"].startswith("bmo:")
+    assert "model" not in result
     assert result["provider"] == "bmo"
     assert result["pick"] is not None
     assert result["pick"] in {"mac-studio", "claude-only"}
@@ -552,7 +567,7 @@ def test_place_size_m_coding_with_readable_quota_picks_glm_on_that_machine(
 
     result = place.place("fix the retry backoff", _kw(redis_port))
 
-    assert result["model"] == "opencode-go/glm-5.3"
+    assert result["provider"] == "opencode-go"
     assert result["effort"] == "high"
     assert result["provider"] == "opencode-go"
     assert result["pick"] == "opencode-box"
@@ -673,7 +688,7 @@ def test_cli_place_excludes_claude_and_opencode_go(
 
     assert code == 0
     payload = json.loads(capsys.readouterr().out)
-    assert payload["model"] == "openai-codex/gpt-6-sol"
+    assert "model" not in payload
     assert payload["provider"] == "openai"
     assert payload["pick"] == "openai-box"
 
@@ -683,7 +698,7 @@ def test_cli_place_explain_names_no_key_and_read_failed_apart(
 ):
     monkeypatch.setattr(
         place.route_mod, "route",
-        lambda *a, **kw: {"model": "sonnet", "effort": "high"},
+        lambda *a, **kw: {"tier": "tier1", "model": "sonnet", "effort": "high"},
     )
     _write_machine(redis_port, "mac-studio", quota=_CLAUDE_QUOTA)
     _write_machine(

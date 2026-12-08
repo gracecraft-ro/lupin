@@ -2,8 +2,8 @@
 
 `lupin` runs task loops on many machines. It has four jobs.
 
-1. Routing. It picks a model and an effort level for a task. Commands: `route`,
-   `classify`, `review-route`. `fetch-models` saves a daily snapshot of the
+1. Routing. It suggests a provider and an effort level for a task. Commands:
+   `route`, `classify`, `review-route`. `fetch-models` saves a daily snapshot of the
    models each subscription can call, with prices.
 2. Slots. A slot limits how many callers use a resource at one time. Commands:
    `acquire`, `hold`, `release`, `status`.
@@ -57,13 +57,16 @@ lupin pause [--machine M | --all] [--json]
 lupin resume [--machine M | --all] [--json]
 ```
 
-`route` and `classify` print a plain result by default (`model effort`, or
-`category size`). When quota blocks a route, Lupin first tries other choices
+`route` and `classify` print a plain result by default (`provider effort tier`,
+or `category size`). `route`, `review-route`, and `place` suggest a provider,
+an effort, and a tier. They never name a model. The agent that does the work
+finds the one `model-tiers.json` entry at that category, tier, provider, and
+effort. When quota blocks a route, Lupin first tries other choices
 in that tier, then lower tiers. It uses a fallback only when a live model
 snapshot less than seven days old shows that the fallback's input, output, and
-listed cache prices are no higher than the blocked choice. It skips `bmo:`,
-`local:`, and `omlx/` models as quota fallbacks. It does not use a higher tier
-to avoid a quota wait. If no allowed model has quota, `route` prints a reason and a wait
+listed cache prices are no higher than the blocked choice. It skips `bmo`,
+`local`, and `omlx` providers as quota fallbacks. It does not use a higher tier
+to avoid a quota wait. If no allowed provider has quota, `route` prints a reason and a wait
 estimate when it can calculate one. `--no-bmo` skips a tier-0 `bmo:` choice.
 Add `--json` for a JSON object. A deferred route includes `reason` and
 `wait_seconds`. If the category or size is not known, `route` and
@@ -71,9 +74,14 @@ Add `--json` for a JSON object. A deferred route includes `reason` and
 
 `pr-status` shows up to 100 open pull requests from one GitHub request. It
 shows merge state, checks, reviews, approval, claims, comments, descriptions,
-and requested reviewers. It does not fetch more than 100 comments or reviews
-per pull request. If Redis cannot provide claims, the claim column says
-`unknown` and the command prints a warning.
+and requested reviewers. The first line counts the conflicting pull requests
+and names them. If GitHub reports `mergeable` as UNKNOWN, Lupin asks again, up
+to 3 tries in all, 5 seconds apart. Comments that start with `Loop:` are not
+counted or shown. Each pull request shows its newest 5 other comments, oldest
+first, and says how many older ones were cut. `--json` has the same data, with
+a `conflicts` list. It does not fetch more than 100 comments or reviews per
+pull request. If Redis cannot provide claims, the claim column says `unknown`
+and the command prints a warning.
 
 `ledger append` stores an event in Redis with the time and host. Repeat
 `--child` for each split issue. Repeat a list option, such as `--highlights`,
@@ -243,10 +251,18 @@ request that waits for a person to merge it still counts. So `--every` keeps
 running while a repo has work. If Redis denies a claim read, each issue counts
 as not claimed and the event says `claims: unreadable`. If Lupin cannot read a
 count, work left is unknown. Rules 2 and 4 then do not apply, and `--every`
-does not stop. The shared GitHub cache key `open-prs` holds the PR count.
-Only `supervise` fills this cache. Other machines can read the count until
-it expires. If no count is cached or it has expired, they cannot refresh it
+does not stop. The shared GitHub cache key `open-prs` holds the PR list.
+Only `supervise` fills this cache. Other machines can read the list until
+it expires. If no list is cached or it has expired, they cannot refresh it
 while the pinned cache machine is online but not running `supervise`.
+
+Each pass summary also names the open pull requests that conflict, as
+`conflicts: N (#a, #b)`. This changes no verdict and sends no nudge. On a cache
+miss, Lupin asks GitHub again while `mergeable` is UNKNOWN, up to 3 tries in
+all, 5 seconds apart. Another caller that waits for the same fetch waits up to
+190 seconds, so it reuses that result. A cache hit does not ask again. A PR still
+UNKNOWN after 3 tries is not counted as conflicting. A cached UNKNOWN stays until
+the cache expires, 300 seconds at most.
 
 The nudge starts with `Supervisor:` and goes to the loop's pane. A loop with
 no pane ID gets no nudge. Before sending, Lupin takes the loop lock without
@@ -321,8 +337,9 @@ Herdr and SSH key access must work on both machines. A missing target makes
 <target>` for each one. `herdr machine list` shows the saved machines.
 
 Debriefs stay as files on the worker that wrote them. Lupin also stores their
-text and digest in Redis. A digest is a short summary from a model. `lupin
-route prose size-s` picks the model. A digest says when data is missing; it
+text and digest in Redis. A digest is a short summary from a model. The digest
+code picks the model from the `prose` row. `lupin route prose size-s` prints a
+provider, an effort, and a tier. A digest says when data is missing; it
 does not call missing data an empty result. A period with no change gets no
 digest, and the page says "no changes". A digest is a short story with up to
 three pictures, not a PR list.
@@ -331,7 +348,9 @@ Periodic debriefs use fixed windows on the Los Angeles clock. The first
 machine to claim a window in Redis writes it. Only the 12-hour and 7-day
 windows get a digest. The 6-hour, 24-hour, loop-stop, and backfill-day
 debriefs are records only. The Debriefs page (`/debrief`) shows all workers'
-debriefs. Redis can also hold copies of up to three GitHub attachment images
+debriefs. Filter it with the `repo` and `window` query parameters, for
+example `/debrief?repo=widgets&window=7d`. `window` takes `6h`, `12h`, `24h`,
+or `7d`. Redis can also hold copies of up to three GitHub attachment images
 for seven days. Screenshot files stay on their worker.
 
 The digest tries these models in order: bmo (`bmo:swift-1.5-iq3_xxs`), then
@@ -385,6 +404,20 @@ key. If there are no cached usage rows, the provider shows a note. Examples
 include "OpenCode Go API key expired" and "no OpenCode Go API key available".
 `lupin quota` shows the note in plain output and `--json`. It does not publish
 a provider that has only notes.
+
+`lupin quota` gives the reason for each blocked account. Plain output prints
+`blocked by:` lines under the provider line. `--json` gives the same reasons in
+`block_reasons`, with one entry for each blocked login. The provider does not
+send a reason; Lupin sets every block with its own rules. An account is blocked
+when one of these is true:
+
+- A window is at 100% or more.
+- A window is at 95% or more, with 3 hours or more to reset.
+- The provider has a weekly target (Claude by default), and its 7-day window is
+  over its pace target or has no reset time, or the account has no 7-day row.
+
+Each window that blocks prints its own reason line, with the window name. A
+window that does not block also shows `BLOCKED`, but has no reason line.
 
 A provider can have more than one login. `omp usage` reports each login.
 When there are several logins, Lupin adds an account label. The label is the
@@ -493,6 +526,11 @@ the loop state directory. `.loop/loop-state.json` becomes `<repo>.json`, and
 `HANDOFF.md` becomes `<repo>.HANDOFF.md`. A file the worktree does not have
 keeps its earlier copy. The next `run` prompt names each copy that exists. Git
 deletes the other ignored files in the worktree, and Lupin does not keep them.
+
+If `.loop/loop-state.json` is a JSON array, the `<repo>.json` copy keeps only its
+last 100 entries. The worktree file is not changed. Other content, and an array
+that cannot be trimmed, is copied as it is. The next `run` prompt says to read
+only the last 50 entries of that copy.
 
 After removal, `stop` runs `git branch -d` on the run branch. Git refuses when
 the checkout HEAD does not contain the branch tip. The branch then stays, and

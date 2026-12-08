@@ -2888,6 +2888,72 @@ def test_do_post_quest_stop_unknown_id_errors_without_redirect(redis_port, flush
     handler.reply.assert_called_once()
 
 
+def test_do_post_quest_start_label_failure_shows_error_page_and_claims_nothing(
+    redis_port, flush_redis, monkeypatch
+):
+    locate_table = {
+        11: ("repo-a", "acme/repo-a", _issue_json(11)),
+        12: ("repo-a", "acme/repo-a", _issue_json(12)),
+    }
+    monkeypatch.setattr(quest, "_locate_issue", _fake_locate(locate_table))
+    monkeypatch.setattr(
+        quest.roadmap, "cached_dependency_dag", lambda repos, code_dir: {"repos": {}}
+    )
+    monkeypatch.setattr(quest.place_mod, "place", lambda task, connection, **_: {"pick": "jesus"})
+    monkeypatch.setattr(serve, "enabled_repos", lambda: ["repo-a"])
+
+    def fail_second_label(target):
+        if target == "acme/repo-a#12":
+            raise claim_labels.GitHubAPIError(403, "write denied")
+
+    monkeypatch.setattr(claim_labels, "add_claimed_label", fail_second_label)
+
+    handler = _quest_handler(redis_port)
+    _post_body(handler, "/quest/start", {"repo": "repo-a", "issue": ["11", "12"]})
+
+    handler.do_POST()
+
+    handler.redirect.assert_not_called()
+    body, status = handler.reply.call_args[0]
+    assert status == 502
+    assert b"could not sync the" in body
+    assert b"acme/repo-a#12" in body
+    assert claims.claims_for(["acme/repo-a"], **_kw(redis_port)) == {}
+
+
+def test_do_post_quest_stop_label_failure_shows_error_page_and_releases_claims(
+    redis_port, flush_redis, monkeypatch
+):
+    locate_table = {
+        21: ("repo-a", "acme/repo-a", _issue_json(21)),
+        22: ("repo-a", "acme/repo-a", _issue_json(22)),
+    }
+    monkeypatch.setattr(quest, "_locate_issue", _fake_locate(locate_table))
+    monkeypatch.setattr(
+        quest.roadmap, "cached_dependency_dag", lambda repos, code_dir: {"repos": {}}
+    )
+    monkeypatch.setattr(quest.place_mod, "place", lambda task, connection, **_: {"pick": "jesus"})
+    started = quest.start([21, 22], ["repo-a"], connection=_kw(redis_port))
+
+    def fail_label(target):
+        raise claim_labels.GitHubAPIError(403, "write denied")
+
+    monkeypatch.setattr(claim_labels, "remove_claimed_label", fail_label)
+
+    handler = _quest_handler(redis_port)
+    _post_body(handler, "/quest/stop", {"id": started["id"], "repo": "repo-a"})
+
+    handler.do_POST()
+
+    handler.redirect.assert_not_called()
+    body, status = handler.reply.call_args[0]
+    assert status == 502
+    assert b"GitHub labels did not sync" in body
+    assert b"lupin reconcile" in body
+    assert quest.read_quest(started["id"], _kw(redis_port)) is None
+    assert claims.claims_for(["acme/repo-a"], **_kw(redis_port)) == {}
+
+
 def _raw_post(port: int, path: str, headers: dict, body: bytes) -> bytes:
     """Send a hand-built POST request over a real socket -- `urllib` would
     always compute a correct, numeric `Content-Length` and a valid utf-8
@@ -6398,7 +6464,31 @@ def test_debrief_page_for_a_worker_debrief_that_is_not_published_is_404(tmp_path
     assert handler.reply.call_args.args[1] == 404
 
 
-def test_debrief_index_labels_a_quiet_debrief_as_no_changes_not_as_missing_a_digest(tmp_path, monkeypatch, redis_port, flush_redis):
+def test_debrief_index_feed_shows_digest_lines_and_at_most_three_pictures(tmp_path, monkeypatch, redis_port, flush_redis):
+    monkeypatch.setattr(serve, "STATE_DIR", str(tmp_path))
+    monkeypatch.setattr(serve.socket, "gethostname", lambda: "pihome")
+    ids = [f"11111111-0000-4000-8000-00000000000{n}" for n in range(1, 5)]
+    digest_text = (
+        "## Summary\n"
+        "- First line <b>bold</b>\n"
+        "- Second line\n"
+        "- Third line\n"
+        "- Fourth line is not shown\n"
+        + "".join(f"![p{n}](https://github.com/user-attachments/assets/{ids[n - 1]})\n" for n in range(1, 5))
+    )
+    _publish_entry(redis_port, "jesus", "widgets", "20261002-090000.md", digest_text=digest_text)
+
+    handler = _get_handler("/debrief", {"redis_host": "127.0.0.1", "redis_port": redis_port})
+    handler.do_GET()
+
+    body = handler.reply.call_args.args[0].decode()
+    assert "First line &lt;b&gt;bold&lt;/b&gt;" in body and "<b>bold" not in body
+    assert "Third line" in body and "Fourth line is not shown" not in body
+    assert body.count("<img ") == 3
+    assert all(f"/image?id={i}" in body for i in ids[:3]) and f"/image?id={ids[3]}" not in body
+
+
+def test_debrief_index_feed_puts_a_quiet_window_on_one_line_with_its_link(tmp_path, monkeypatch, redis_port, flush_redis):
     from lupin import digest as digest_mod
 
     monkeypatch.setattr(serve, "STATE_DIR", str(tmp_path))
@@ -6407,15 +6497,63 @@ def test_debrief_index_labels_a_quiet_debrief_as_no_changes_not_as_missing_a_dig
     entry = {"machine": "jesus", "repo": "widgets", "name": "20261002-090000-6h.md", "raw": "# Raw\n", "digest": None, "quiet": True}
     client.set(digest_mod._key("jesus", "widgets", "20261002-090000-6h.md"), json.dumps(entry))
 
-    index = _get_handler("/debrief", {"redis_host": "127.0.0.1", "redis_port": redis_port})
-    index.do_GET()
-    page = _get_handler("/debrief?machine=jesus&repo=widgets&file=20261002-090000-6h.md", {"redis_host": "127.0.0.1", "redis_port": redis_port})
-    page.do_GET()
+    handler = _get_handler("/debrief", {"redis_host": "127.0.0.1", "redis_port": redis_port})
+    handler.do_GET()
 
-    index_body = index.reply.call_args.args[0].decode()
-    page_body = page.reply.call_args.args[0].decode()
-    assert "no changes" in index_body and "no digest" not in index_body
-    assert "Nothing changed in this period" in page_body
+    body = handler.reply.call_args.args[0].decode()
+    assert body.count("<li class=quiet>") == 1 and "<h3>" not in body
+    assert "<li class=quiet><a href='/debrief?machine=jesus&amp;repo=widgets&amp;file=20261002-090000-6h.md'>widgets</a>" in body
+
+
+def _debrief_index(query):
+    handler = _get_handler(f"/debrief?{query}", {})
+    handler.do_GET()
+    return handler.reply.call_args.args[0].decode()
+
+
+def test_debrief_index_filters_by_repo_and_window_and_combines_both(tmp_path, monkeypatch):
+    monkeypatch.setattr(serve, "STATE_DIR", str(tmp_path))
+    _write_debrief_file(tmp_path, "widgets", "20261002-090000-6h.md", "# w six\n")
+    _write_debrief_file(tmp_path, "widgets", "20261001-090000-7d.md", "# w week\n")
+    _write_debrief_file(tmp_path, "gadgets", "20261002-090000-6h.md", "# g six\n")
+
+    by_repo = _debrief_index("repo=widgets")
+    assert "file=20261002-090000-6h.md'" in by_repo and "file=20261001-090000-7d.md'" in by_repo
+    assert "repo=gadgets&amp;file=" not in by_repo
+
+    by_window = _debrief_index("window=7d")
+    assert "file=20261001-090000-7d.md'" in by_window and "file=20261002-090000-6h.md'" not in by_window
+
+    both = _debrief_index("repo=widgets&window=6h")
+    assert "repo=widgets&amp;file=20261002-090000-6h.md'" in both
+    assert "file=20261001-090000-7d.md'" not in both and "repo=gadgets&amp;file=" not in both
+    # Each pill keeps the other filter, so the two can be combined from the page.
+    assert "href='/debrief?repo=widgets&amp;window=12h'" in both
+    assert "href='/debrief?repo=gadgets&amp;window=6h'" in both
+
+
+def test_debrief_index_no_match_says_so_and_offers_a_clear_link(tmp_path, monkeypatch):
+    monkeypatch.setattr(serve, "STATE_DIR", str(tmp_path))
+    _write_debrief_file(tmp_path, "widgets", "20261002-090000-6h.md", "# w six\n")
+
+    body = _debrief_index("repo=nope")
+    assert "No debriefs match these filters. <a href='/debrief'>Clear filters</a>" in body
+    assert "file=20261002-090000-6h.md'" not in body
+    assert "file=20261002-090000-6h.md'" not in _debrief_index("repo=widgets&window=7d")
+
+
+def test_debrief_index_unknown_window_shows_all_and_filter_values_are_escaped(tmp_path, monkeypatch):
+    monkeypatch.setattr(serve, "STATE_DIR", str(tmp_path))
+    _write_debrief_file(tmp_path, "widgets", "20261002-090000-6h.md", "# w six\n")
+    _write_debrief_file(tmp_path, "gadgets", "20261002-090000-6h.md", "# g six\n")
+
+    body = _debrief_index("window=5h")
+    assert "repo=widgets&amp;file=20261002-090000-6h.md'" in body
+    assert "repo=gadgets&amp;file=20261002-090000-6h.md'" in body
+
+    hostile = _debrief_index("repo=%3Cimg+src%3Dx%3E")
+    assert "No debriefs match these filters" in hostile
+    assert "<img src=x>" not in hostile
 
 
 def test_image_route_serves_a_picture_a_worker_copied_to_redis_without_asking_github(monkeypatch, redis_port, flush_redis):
@@ -6465,7 +6603,7 @@ def test_image_route_falls_back_to_github_when_redis_has_no_copy(monkeypatch, re
     assert asked == ["eba1e250-ae34-481a-9f8c-98503030f83e"] and handler.wfile.getvalue() == b"gh-bytes"
 
 
-def test_debrief_index_shows_no_missing_digest_label_for_a_record_and_page_says_no_digest(tmp_path, monkeypatch, redis_port, flush_redis):
+def test_debrief_index_gives_a_record_without_a_digest_a_reason_and_page_says_no_digest(tmp_path, monkeypatch, redis_port, flush_redis):
     from lupin import digest as digest_mod
 
     monkeypatch.setattr(serve, "STATE_DIR", str(tmp_path))
@@ -6480,7 +6618,8 @@ def test_debrief_index_shows_no_missing_digest_label_for_a_record_and_page_says_
     page = _get_handler("/debrief?machine=jesus&repo=widgets&file=20261002-090000-6h.md", conn)
     page.do_GET()
 
-    assert "no digest" not in index.reply.call_args.args[0].decode()
+    index_body = index.reply.call_args.args[0].decode()
+    assert "record only" in index_body and "no digest" not in index_body
     assert "This debrief is a record without a digest." in page.reply.call_args.args[0].decode()
 
 

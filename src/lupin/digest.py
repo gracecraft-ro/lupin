@@ -53,9 +53,9 @@ MAX_TRIES = 3  # After this many failed model calls, `sync` stops trying for tha
 # The standard project digests cover 12h and 7d. The daily owner-blocked report
 # has its own detailed digest. Other debriefs are records with no model call.
 DIGEST_PERIODS = ("12h", "7d", debrief.OWNER_BLOCKED_PERIOD)
-# A debrief with only `- None.` in all of these sections shows a period with no change.
-# `build_markdown` writes `- None.` only when it collected that data. A gap is never "None".
+# A quiet debrief has no commit and no merged PR. These sections must exist and show no gap.
 QUIET_SECTIONS = ("Shipped", "Follow-up tasks", "Risk", "Evidence")
+MISSING_PREFIXES = ("- Not collected", "- Decisions not collected", "- Ledger", "- No ledger")
 
 _REDIS_ERRORS = (redis.exceptions.RedisError,)  # Includes an ACL denial, which is not a ConnectionError.
 MACHINE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
@@ -265,7 +265,10 @@ def _claim_digest(client, repo: str, name: str, machine: str) -> bool:
 
 
 def is_quiet(raw: str) -> bool:
-    """True if the debrief shows no change and no missing data."""
+    """True if the window has no commit and no merged PR, and no missing data.
+
+    Risk, ledger text, comments and closed issues do not count as a change.
+    """
     bullets: dict[str, list[str]] = {}
     section = None
     for line in raw.splitlines():
@@ -285,7 +288,14 @@ def is_quiet(raw: str) -> bool:
                 "Data gaps",
             )
         )
-    return all(bullets.get(name) == ["- None."] for name in QUIET_SECTIONS)
+    if any(name not in bullets for name in QUIET_SECTIONS):
+        return False
+    if any(line.startswith(("- PR #", "- Commit ")) for line in bullets["Shipped"]):
+        return False
+    return not any(
+        line.startswith(MISSING_PREFIXES) or "list cut at" in line
+        for name in QUIET_SECTIONS for line in bullets[name]
+    )
 
 
 def _error_chain() -> list[tuple[str, str]]:
@@ -721,7 +731,7 @@ def sync(
                     continue
                 if current and tries >= MAX_TRIES:
                     continue
-                if is_quiet(raw):  # Nothing changed. No model call and no digest.
+                if is_quiet(raw):  # No commit and no merged PR. No model call and no digest.
                     _publish(client, machine, repo, name, raw, quiet=True)
                     continue
                 if blocked or calls >= limit:
