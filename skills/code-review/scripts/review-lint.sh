@@ -94,7 +94,7 @@ chk() {
   fi
 }
 
-chk "Round line first" '^Round [0-9]+\. LEVEL: size-[a-z]+\. Target:'
+chk "Round line first" '^Round [0-9]+\. LEVEL: size-[a-z]+\. Target: [^[:space:]/]+/[^[:space:]]+ PR #[0-9]+ at [0-9a-fA-F]{40}\.'
 chk "Summary line" 'Summary:'
 chk "Model line" '^Model:'
 chk "Verdict line" 'Verdict:'

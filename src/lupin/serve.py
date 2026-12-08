@@ -4124,7 +4124,7 @@ def render_debrief_index(items: list[dict], *, repo: str = "", window: str = "")
         )
         machine = esc(item["machine"] or socket.gethostname())
         if item["quiet"]:
-            return f"<li class=quiet>{heading} <span class=dim>&middot; {machine} &middot; no changes</span></li>"
+            return f"<li class=quiet>{heading} <span class=dim>&middot; {machine} &middot; no summary for this period</span></li>"
         flag = "" if item["digest"] else " &middot; record only" if item["record_only"] else " &middot; no digest"
         body = ""
         if item["digest"]:

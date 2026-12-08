@@ -1749,7 +1749,7 @@ class PrEvidenceCheckTests(unittest.TestCase):
 
 REVIEW_LINT = SCRIPTS.parents[1] / "code-review" / "scripts" / "review-lint.sh"
 REVIEW_BODY = (
-    "Round 1. LEVEL: size-s. Target: owner/repo PR #5 at abc123\n"
+    "Round 1. LEVEL: size-s. Target: owner/repo PR #5 at 4d66694e7abe20ef096d0ab39743fa9f71c6ca12.\n"
     "Summary: The change is small.\n"
     "Model: claude-haiku-5-5\n"
     "Verdict: Approved.\n"
@@ -1796,6 +1796,18 @@ class ReviewLintTests(unittest.TestCase):
         result = self.lint()
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("FAIL visual evidence check", result.stdout)
+
+    def test_incomplete_review_header_fails(self):
+        Path(self.folder, "review.txt").write_text(
+            "APPROVED\n"
+            + REVIEW_BODY.replace(
+                "Target: owner/repo PR #5 at 4d66694e7abe20ef096d0ab39743fa9f71c6ca12.",
+                "Target:",
+            )
+        )
+        result = self.lint()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("FAIL Round line first", result.stdout)
 
 
 if __name__ == "__main__":

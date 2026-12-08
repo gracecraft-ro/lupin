@@ -340,9 +340,9 @@ Debriefs stay as files on the worker that wrote them. Lupin also stores their
 text and digest in Redis. A digest is a short summary from a model. The digest
 code picks the model from the `prose` row. `lupin route prose size-s` prints a
 provider, an effort, and a tier. A digest says when data is missing; it
-does not call missing data an empty result. A period with no change gets no
-digest, and the page says "no changes". A digest is a short story with up to
-three pictures, not a PR list.
+does not call missing data an empty result. A period with no changes gets no
+digest, and the page says "no summary for this period". A digest is a short
+story with up to three pictures, not a PR list.
 
 Periodic debriefs use fixed windows on the Los Angeles clock. The first
 machine to claim a window in Redis writes it. Only the 12-hour and 7-day
