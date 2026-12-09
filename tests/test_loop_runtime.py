@@ -1964,6 +1964,55 @@ def test_monitor_logs_herdr_server_loss_with_reason(monkeypatch, tmp_path: Path)
     assert server_loss["agent_exit_code"] == 1
 
 
+@pytest.mark.parametrize(
+    "end, event, reason",
+    [
+        ("done", "agent_idle", "agent_done"),
+        ("closed", "agent_exit", "workspace_missing"),
+        ("server", "agent_exit", "herdr_server_stopped"),
+    ],
+)
+def test_wait_agent_logs_agent_exit_only_when_the_agent_is_gone(
+    monkeypatch, tmp_path: Path, end, event, reason
+):
+    run_id = "20260101-000001-000001-00000000000000000000000000000000"
+    monkeypatch.setattr(loop_runtime, "STATE_DIR", tmp_path)
+    monkeypatch.setattr(loop_runtime, "LOOPS_DIR", tmp_path / "herdr-loops")
+    loop_runtime._write_metadata("widgets", {
+        "run_id": run_id, "repo": "widgets", "platform": "omp",
+        "session": loop_runtime.SESSION_NAME, "state": "running",
+    })
+    # The agent is `working` for one poll. On the second poll, `end` occurs.
+    polls = {"count": 0}
+
+    def server_running(session):
+        polls["count"] += 1
+        return not (end == "server" and polls["count"] > 1)
+
+    def workspace_by_id(session, workspace_id):
+        return None if end == "closed" and polls["count"] > 1 else {"id": "w1"}
+
+    def agent_state(session, workspace):
+        return "done" if polls["count"] > 1 else "working"
+
+    monkeypatch.setattr(loop_runtime, "_server_running", server_running)
+    monkeypatch.setattr(loop_runtime, "_workspace_by_id", workspace_by_id)
+    monkeypatch.setattr(loop_runtime, "_agent_state", agent_state)
+    monkeypatch.setattr(loop_runtime.time, "sleep", lambda seconds: None)
+
+    rc = loop_runtime.wait_agent("widgets", loop_runtime.SESSION_NAME, "w1", "omp")
+
+    events = loop_runtime.run_log.read_events(tmp_path, "widgets", run_id)
+    names = [e["event"] for e in events]
+    logged = next(e for e in events if e["event"] == event)
+    assert logged["reason"] == reason
+    assert rc == (1 if end == "server" else 0)
+    if end == "done":
+        assert "agent_exit" not in names
+    else:
+        assert "agent_idle" not in names
+
+
 @pytest.mark.parametrize("saved", [{}, {"worktree": "gone"}])
 def test_monitor_does_not_fall_back_to_the_checkout_when_the_worktree_is_missing(
     monkeypatch, tmp_path: Path, saved: dict

@@ -474,9 +474,13 @@ shows the latest 50 events of the latest run, in time order. `--run ID` selects
 a run, `--tail N` sets the count, and `--json` prints one JSON object per line.
 Events cover route choices, quota headroom, slot waits, acquisitions, and
 releases. They also cover Herdr server changes, state changes, agent exits,
-handoff results, CodeGraph index results, errors, and stop results. Lupin keeps
-at most 20 logs per repo and removes logs after 30 days. A log write failure
-does not stop the loop. Stop reports use the same run ID in their file names.
+handoff results, CodeGraph index results, errors, and stop results. An
+`agent_exit` event means the agent is gone. Its `reason` is `workspace_missing`
+(the workspace closed) or `herdr_server_stopped`. An `agent_idle` event means
+the agent finished its turn and waits for input. Its process still runs. Lupin
+keeps at most 20 logs per repo and removes logs after 30 days. A log write
+failure does not stop the loop. Stop reports use the same run ID in their file
+names.
 
 The dashboard caches GitHub data in `~/.local/state/lupin/cache.json`. The file
 also holds each checkout's repo identity. If `gh` is missing, Lupin reads the

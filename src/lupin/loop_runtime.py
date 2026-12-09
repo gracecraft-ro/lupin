@@ -2659,6 +2659,21 @@ def herdr_server(session: str) -> int:
         raise LoopError(f"could not start Herdr server: {exc}") from exc
 
 
+def _log_wait_end(repo: str, session: str, workspace_id: str, rc: int) -> None:
+    """Log why `_wait_agent` returned.
+
+    `agent_exit` means the agent is gone: the Herdr server stopped, or the
+    workspace closed. A `done` agent is alive and waits for input, so it gets
+    `agent_idle`. No process exit happened.
+    """
+    if rc:
+        _log_current_event(repo, "agent_exit", exit_code=rc, reason="herdr_server_stopped")
+    elif _workspace_by_id(session, workspace_id) is None:
+        _log_current_event(repo, "agent_exit", exit_code=0, reason="workspace_missing")
+    else:
+        _log_current_event(repo, "agent_idle", reason="agent_done")
+
+
 def launch_agent(
     repo: str, session: str, workspace_id: str, platform: str, prompt_file: str, resume: bool,
     provider: str | None = None, model: str | None = None, effort: str | None = None,
@@ -2675,13 +2690,13 @@ def launch_agent(
         session, platform, workspace, prompt_file, resume,
         _agent_name_for(repo, session), provider, model, effort,
     )
-    _log_current_event(repo, "agent_exit", exit_code=rc)
+    _log_wait_end(repo, session, workspace_id, rc)
     return rc
 
 def wait_agent(repo: str, session: str, workspace_id: str, platform: str) -> int:
     _log_current_event(repo, "slot_acquired", slot=platform, scope="agent")
     rc = _wait_existing_agent(session, workspace_id)
-    _log_current_event(repo, "agent_exit", exit_code=rc)
+    _log_wait_end(repo, session, workspace_id, rc)
     return rc
 
 
