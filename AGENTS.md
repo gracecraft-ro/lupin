@@ -354,11 +354,11 @@ debrief in Redis, with a digest. A digest is a short summary that a model writes
 (`src/lupin/digest.py`). The digest code picks the model from the `prose` row.
 `lupin route prose size-s` prints a provider, an effort, and a tier. A digest
 says when data is missing. It never calls missing data an empty result. A period
-with no change gets no digest, and the page says "no changes". A digest is a
-short story with up to 3 pictures, not a PR list. Periodic debriefs use fixed
-windows on the Los Angeles clock. The first machine to claim a window in Redis
-writes it. Only the 12-hour, 7-day, and daily owner-blocked reports are
-eligible for a digest.
+with no change gets no digest. For a quiet period, the page says
+`No summary for this period`. A digest is a short story with up to 3 pictures,
+not a PR list. Periodic debriefs use fixed windows on the Los Angeles clock. The
+first machine to claim a window in Redis writes it. Only the 12-hour, 7-day, and
+daily owner-blocked reports are eligible for a digest.
 The owner-blocked report runs for Lupin's own repo. It lists open issues with
 the `completely-blocked-on-human` label and open, non-draft PRs that are
 mergeable, approved at the current head, and have passing checks. Other 6-hour,

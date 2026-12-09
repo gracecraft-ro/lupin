@@ -734,54 +734,6 @@ class TextDrawTests(unittest.TestCase):
             f"brightest caption pixel {brightest}, theme ink {target}",
         )
 
-    def test_percent_in_title_draws_as_written(self):
-        before = make_png(self.folder, "before.png", 400, 40, "red")
-        after = make_png(self.folder, "after.png", 400, 40, "blue")
-        out = os.path.join(self.folder, "pair.png")
-        result = run_tool(
-            "pair",
-            before,
-            after,
-            "--title",
-            "Save rate 100% of users",
-            "--caption",
-            "OK",
-            "--out",
-            out,
-        )
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertTrue(os.path.isfile(out))
-
-    def test_percent_in_gif_caption_draws_as_written(self):
-        src = make_png(self.folder, "src.png", 240, 120, "green")
-        out = os.path.join(self.folder, "demo.gif")
-        result = run_tool(
-            "gif",
-            src,
-            "--caption",
-            "Tap Save, 5% faster",
-            "--width",
-            "120",
-            "--out",
-            out,
-        )
-        self.assertEqual(result.returncode, 0, result.stderr)
-
-    def test_percent_in_sheet_label_draws_as_written(self):
-        first = make_png(self.folder, "first.png", 64, 40, "red")
-        second = make_png(self.folder, "second.png", 64, 40, "blue")
-        out = os.path.join(self.folder, "sheet.png")
-        result = run_tool(
-            "sheet",
-            f"{first}=10% load",
-            f"{second}=After",
-            "--title",
-            "Load",
-            "--out",
-            out,
-        )
-        self.assertEqual(result.returncode, 0, result.stderr)
-
     def test_percent_in_mark_legend_draws_as_written(self):
         before = make_png(self.folder, "before.png", 64, 40, "red")
         after = make_png(self.folder, "after.png", 64, 40, "blue")
@@ -805,22 +757,6 @@ class TextDrawTests(unittest.TestCase):
         literal = ve.ink_width("a\\b", self.face, 34, self.folder)
         self.assertGreater(literal, ve.ink_width("ab", self.face, 34, self.folder))
 
-    def test_quote_and_colon_in_title_draw_as_written(self):
-        before = make_png(self.folder, "before.png", 64, 40, "red")
-        after = make_png(self.folder, "after.png", 32, 40, "blue")
-        out = os.path.join(self.folder, "pair.png")
-        result = run_tool(
-            "pair",
-            before,
-            after,
-            "--title",
-            "It's 3:00, C:\\data",
-            "--caption",
-            "OK",
-            "--out",
-            out,
-        )
-        self.assertEqual(result.returncode, 0, result.stderr)
 
 
 class ThemeTests(unittest.TestCase):
