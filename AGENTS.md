@@ -198,6 +198,14 @@ attention, and the monitor keeps renewing its claim while it waits.
 `lupin loops REPO` shows the reason and handoff path. The monitor resumes when
 a configured alternate provider has fresh, usable quota.
 
+While a loop runs on a bmo model, its monitor checks the agent every 30
+seconds. A request can end with `cancelled`, `Request was aborted`, or `the
+engine stopped unexpectedly`. omp then waits at its prompt. If the agent is
+`idle` and the last 15 lines of its pane show one of these errors, the monitor
+sends a retry prompt. After 5 retries in a row, it sends no more. It writes a
+`bmo_retry_exhausted` event and sets the loop to `needs_attention`. An idle
+agent with no error resets the count.
+
 Explicit `--platform`, `--provider`, or `--model` selects one fixed orchestrator
 for the run, and skips profile routing. For OMP, use `--platform omp`, and
 optionally `--provider openai-codex|opencode-go` or `--model MODEL`. `openai`

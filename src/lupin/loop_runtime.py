@@ -95,6 +95,16 @@ HANDOFF_TEXT = (
     "you finish, or after the wait time ends."
 )
 QUOTA_POLL_INTERVAL = 30.0
+# A bmo request can end `cancelled` or `Request was aborted`. omp then ends the
+# turn and waits at its prompt, and nothing wakes it. The monitor sends the
+# retry text below, at most BMO_RETRY_MAX times in a row.
+BMO_RETRY_POLL_INTERVAL = 30.0
+BMO_RETRY_MAX = 5
+BMO_RETRY_TAIL_LINES = 15
+BMO_RETRY_TEXT = (
+    "The last request ended with an error before the turn was complete. "
+    "Continue the task from where you stopped."
+)
 QUOTA_HANDOFF_HEADROOM_PCT = 10.0
 QUOTA_HANDOFF_TEXT = (
     "Quota for this orchestrator is low. Do not start another task. "
@@ -267,6 +277,62 @@ def _quota_exhaustion(output: str) -> bool:
         output,
         re.IGNORECASE,
     ))
+
+
+# An error line is short and stands alone, for example `cancelled`. Box
+# borders and an `Error:` prefix are allowed around it.
+_BMO_REQUEST_ERROR = re.compile(
+    r"^\W*(?:error:?\s*)?(?:cancell?ed|request was aborted|"
+    r"the engine stopped unexpectedly\b[^\n]*)\W*$",
+    re.IGNORECASE | re.MULTILINE,
+)
+
+
+def _bmo_request_error(output: str) -> bool:
+    """True when the last lines of the pane show a failed request."""
+    lines = [line for line in output.splitlines() if line.strip()]
+    tail = "\n".join(lines[-BMO_RETRY_TAIL_LINES:])
+    return bool(_BMO_REQUEST_ERROR.search(tail))
+
+
+def _bmo_retry_once(repo: str, session: str, workspace: dict, state: dict) -> None:
+    """Retry an idle bmo agent whose last request failed.
+
+    `state["retries"]` counts the retries since the agent last sat idle
+    without an error. After BMO_RETRY_MAX, Lupin reports the blocker once and
+    sends nothing more.
+    """
+    workspace_id = _workspace_id(workspace)
+    agent = _agent_for_workspace(session, workspace_id) if workspace_id else None
+    if agent is None or agent.get("agent_status") != "idle":
+        return
+    if not _bmo_request_error(_pane_output(session, workspace)):
+        state["retries"] = 0
+        state["reported"] = False
+        return
+    metadata = _read_metadata(repo) or {}
+    if state["retries"] >= BMO_RETRY_MAX:
+        if not state["reported"]:
+            state["reported"] = True
+            reason = f"bmo requests failed {BMO_RETRY_MAX} times in a row"
+            _log_event(repo, metadata, "bmo_retry_exhausted", reason=reason)
+            _set_loop_state(repo, metadata, "needs_attention", reason=reason)
+        return
+    _herdr(
+        session, "agent", "prompt", agent.get("name") or AGENT_NAME, BMO_RETRY_TEXT,
+        timeout=HERDR_TIMEOUT,
+    )
+    state["retries"] += 1
+    _log_event(repo, metadata, "bmo_retry", attempt=state["retries"], max=BMO_RETRY_MAX)
+
+
+def _bmo_retry_watch(repo: str, session: str, workspace: dict, stop: threading.Event) -> None:
+    state = {"retries": 0, "reported": False}
+    while not stop.wait(BMO_RETRY_POLL_INTERVAL):
+        try:
+            _bmo_retry_once(repo, session, workspace, state)
+        except Exception as exc:  # noqa: BLE001 -- the next poll tries again
+            _log_current_event(repo, "bmo_retry_error", error_type=type(exc).__name__)
 
 
 def _write_quota_handoff(
@@ -2197,6 +2263,12 @@ def _monitor_loop(
     )
     if provider:
         quota_watcher.start()
+    bmo_watcher = threading.Thread(
+        target=_bmo_retry_watch, args=(repo, session, workspace, watch["stop"]),
+        daemon=True,
+    )
+    if _bmo_model(metadata.get("model")):
+        bmo_watcher.start()
 
     def can_start_agent() -> bool:
         with watch["lock"]:
@@ -2568,6 +2640,8 @@ def _monitor_loop(
         watch["stop"].set()
         if provider:
             quota_watcher.join(timeout=5)
+        if bmo_watcher.is_alive():
+            bmo_watcher.join(timeout=5)
         stop_renewing.set()
         if holder:
             renewer.join(timeout=5)
