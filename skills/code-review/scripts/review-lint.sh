@@ -94,7 +94,18 @@ chk() {
   fi
 }
 
-chk "Round line first" '^Round [0-9]+\. LEVEL: size-[a-z]+\. Target: [^[:space:]/]+/[^[:space:]]+ PR #[0-9]+ at [0-9a-fA-F]{40}\.'
+first_line=$(printf '%s\n' "$body" | head -1)
+chk_first() {
+  label=$1
+  pattern=$2
+  if printf '%s' "$first_line" | grep -qE "$pattern"; then
+    echo "ok   $label"
+  else
+    echo "FAIL $label"
+    bad=1
+  fi
+}
+chk_first "Round line first" '^Round [0-9]+\. LEVEL: size-[a-z]+\. Target: [^[:space:]/]+/[^[:space:]]+ PR #[0-9]+ at [0-9a-f]{40}\.'
 chk "Summary line" 'Summary:'
 chk "Model line" '^Model:'
 chk "Verdict line" 'Verdict:'

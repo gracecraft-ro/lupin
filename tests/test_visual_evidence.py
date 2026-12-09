@@ -1809,6 +1809,16 @@ class ReviewLintTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("FAIL Round line first", result.stdout)
 
+    def test_round_line_must_be_the_first_line(self):
+        # A review with an intro line before the header passes a whole-body grep
+        # but is still an ask for owner-asks.py, which reads only line 1.
+        Path(self.folder, "review.txt").write_text(
+            "APPROVED\nintro\n" + REVIEW_BODY
+        )
+        result = self.lint()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("FAIL Round line first", result.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()
