@@ -15,6 +15,8 @@ import sys
 import tempfile
 import unittest
 import zlib
+import zipfile
+
 from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "skills" / "visual-evidence" / "scripts"
@@ -518,6 +520,26 @@ class VisualEvidenceTests(unittest.TestCase):
         self.assertEqual(ve.probe(out), (1192, 615))
 
     @unittest.skipUnless(HAVE_NODE, "needs node")
+    def test_3mf_before_and_after_sheet_renders(self):
+        before = write_3mf(os.path.join(self.folder, "before.3mf"))
+        after = write_3mf(os.path.join(self.folder, "after.3mf"))
+        out = os.path.join(self.folder, "3mf.png")
+        result = run_tool(
+            "stl",
+            after,
+            "--before",
+            before,
+            "--title",
+            "Parts",
+            "--tile-width",
+            "60",
+            "--out",
+            out,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(ve.probe(out), (712, 495))
+
+    @unittest.skipUnless(HAVE_NODE, "needs node")
     def test_palette_repeats_its_colours_and_differs_from_another(self):
         part = os.path.join(self.folder, "part.stl")
         write_stl(part, box(0, 10, 0, 10, 0, 10))
@@ -763,6 +785,147 @@ def write_stl(path, triangles):
             handle.write(b"\0\0")
 
 
+def write_3mf(path):
+    triangles = box(0, 10, 0, 10, 0, 10)
+    vertices = []
+    indices = {}
+    for tri in triangles:
+        for point in tri:
+            key = tuple(point)
+            if key not in indices:
+                indices[key] = len(vertices)
+                vertices.append(key)
+    vertex_xml = "".join(
+        f'<vertex x="{x}" y="{y}" z="{z}"/>' for x, y, z in vertices
+    )
+    triangle_xml = "".join(
+        f'<triangle v1="{indices[tri[0]]}" v2="{indices[tri[1]]}" '
+        f'v3="{indices[tri[2]]}" pid="1" p1="0"/>'
+        for tri in triangles
+    )
+    blue_triangles = "".join(
+        f'<triangle v1="{indices[tri[0]]}" v2="{indices[tri[1]]}" '
+        f'v3="{indices[tri[2]]}"/>'
+        for tri in triangles
+    )
+    model = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<model xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" '
+        'unit="millimeter" xml:lang="en-US">'
+        '<resources><basematerials id="1">'
+        '<base name="Red" displaycolor="#FF0000"/>'
+        '<base name="Blue" displaycolor="#0000FF"/>'
+        '</basematerials>'
+        '<object id="1" type="model"><mesh><vertices>'
+        + vertex_xml
+        + '</vertices><triangles>'
+        + triangle_xml
+        + '</triangles></mesh></object>'
+        '<object id="2" type="model" pid="1" pindex="1"><mesh><vertices>'
+        + vertex_xml
+        + '</vertices><triangles>'
+        + blue_triangles
+        + '</triangles></mesh></object>'
+        '<object id="3" type="model"><components><component objectid="2" '
+        'transform="1 0 0 0 1 0 0 0 1 20 0 0"/>'
+        '</components></object></resources>'
+        '<build><item objectid="1"/><item objectid="3"/></build></model>'
+    )
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr(
+            "[Content_Types].xml",
+            '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+            '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+            '<Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/>'
+            '</Types>',
+        )
+        archive.writestr(
+            "_rels/.rels",
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            '<Relationship Id="rel0" Target="/3D/3dmodel.model" '
+            'Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/>'
+            '</Relationships>',
+        )
+        archive.writestr("3D/3dmodel.model", model)
+    return path
+
+
+def write_3mf_mesh(
+    path,
+    triangles,
+    build_offsets,
+    material_colors=None,
+    object_material=None,
+    triangle_materials=None,
+):
+    vertices = []
+    indices = {}
+    for tri in triangles:
+        for point in tri:
+            key = tuple(point)
+            if key not in indices:
+                indices[key] = len(vertices)
+                vertices.append(key)
+    vertex_xml = "".join(
+        f'<vertex x="{x}" y="{y}" z="{z}"/>' for x, y, z in vertices
+    )
+    triangle_xml = "".join(
+        f'<triangle v1="{indices[tri[0]]}" v2="{indices[tri[1]]}" '
+        f'v3="{indices[tri[2]]}"'
+        + (
+            f' pid="1" p1="{triangle_materials[index]}"'
+            if triangle_materials is not None
+            else ""
+        )
+        + "/>"
+        for index, tri in enumerate(triangles)
+    )
+    materials_xml = ""
+    if material_colors is not None:
+        materials_xml = (
+            '<basematerials id="1">'
+            + "".join(
+                f'<base name="Material {index}" displaycolor="{colour}"/>'
+                for index, colour in enumerate(material_colors)
+            )
+            + "</basematerials>"
+        )
+    object_properties = (
+        f' pid="1" pindex="{object_material}"'
+        if object_material is not None
+        else ""
+    )
+    build_xml = "".join(
+        f'<item objectid="1" transform="1 0 0 0 1 0 0 0 1 {offset} 0 0"/>'
+        for offset in build_offsets
+    )
+    model = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<model xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">'
+        f"<resources>{materials_xml}<object id=\"1\" type=\"model\"{object_properties}>"
+        f"<mesh><vertices>{vertex_xml}</vertices><triangles>{triangle_xml}</triangles>"
+        "</mesh></object></resources>"
+        f"<build>{build_xml}</build></model>"
+    )
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr(
+            "[Content_Types].xml",
+            '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+            '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+            '<Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/>'
+            "</Types>",
+        )
+        archive.writestr(
+            "_rels/.rels",
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            '<Relationship Id="rel0" Target="/3D/3dmodel.model" '
+            'Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/>'
+            "</Relationships>",
+        )
+        archive.writestr("3D/3dmodel.model", model)
+    return path
+
+
 def read_png(path):
     """Check every chunk CRC, inflate the pixels, and return (width, height, rows).
 
@@ -864,6 +1027,97 @@ class RenderStlTests(unittest.TestCase):
         self.assertTrue(is_ground(rows, 0, 0))
         self.assertTrue(is_ground(rows, 100, 2))
         self.assertTrue(is_ground(rows, 20, 180))
+
+    def test_3mf_material_colours_and_component_transform_render(self):
+        model = write_3mf(os.path.join(self.folder, "parts.3mf"))
+        out = os.path.join(self.folder, "3mf")
+        result = subprocess.run(
+            ["node", str(RENDER), model, out, "--size", "200"],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        _, _, rows = read_png(os.path.join(out, "parts-plus-z.png"))
+        red = pixel(rows, 43, 100)
+        blue = pixel(rows, 157, 100)
+        self.assertGreater(red[0], red[2] * 2)
+        self.assertGreater(blue[2], blue[0] * 2)
+        self.assertTrue(is_ground(rows, 100, 100))
+
+    def test_3mf_material_colours_keep_visible_face_shading(self):
+        model = write_3mf_mesh(
+            os.path.join(self.folder, "shaded.3mf"),
+            box(0, 10, 0, 10, 0, 10),
+            [0],
+            material_colors=["#C47A50"],
+            object_material=0,
+        )
+        out = self.render_3mf(model, "shaded")
+        _, _, rows = read_png(os.path.join(out, "shaded-iso.png"))
+        faces = [pixel(rows, 100, 57), pixel(rows, 63, 122), pixel(rows, 137, 122)]
+        brightness = [sum(colour) / 3 for colour in faces]
+        self.assertGreater(max(brightness) - min(brightness), 35)
+
+    def test_3mf_repeated_materials_and_missing_colours_get_distinct_piece_tints(self):
+        for label, colour in (("same", "#C47A50"), ("missing", None)):
+            with self.subTest(label=label):
+                materials = [colour] if colour else None
+                model = write_3mf_mesh(
+                    os.path.join(self.folder, f"{label}-pieces.3mf"),
+                    box(0, 10, 0, 10, 0, 10),
+                    [20 * index for index in range(8)],
+                    material_colors=materials,
+                    object_material=0 if colour else None,
+                )
+                out = self.render_3mf(model, label)
+                _, _, rows = read_png(os.path.join(out, f"{label}-pieces-plus-z.png"))
+                scale = 0.86 * 200 / 150
+                colours = [
+                    pixel(rows, round(100 + (20 * index + 5 - 75) * scale), 100)
+                    for index in range(8)
+                ]
+                for index, left in enumerate(colours):
+                    for right in colours[index + 1 :]:
+                        distance = sum(abs(a - b) for a, b in zip(left, right))
+                        self.assertGreater(distance, 24, (label, left, right))
+
+    def test_3mf_inlay_material_colours_remain_distinct(self):
+        model = write_3mf_mesh(
+            os.path.join(self.folder, "inlay.3mf"),
+            box(0, 10, 0, 10, 0, 10) + box(10, 20, 0, 10, 0, 10),
+            [0],
+            material_colors=["#FF0000", "#0000FF"],
+            triangle_materials=[0] * 12 + [1] * 12,
+        )
+        out = self.render_3mf(model, "inlay")
+        _, _, rows = read_png(os.path.join(out, "inlay-plus-z.png"))
+        red = pixel(rows, 57, 100)
+        blue = pixel(rows, 143, 100)
+        self.assertGreater(red[0], red[2] * 1.4)
+        self.assertGreater(blue[2], blue[0] * 1.4)
+
+    def render_3mf(self, model, name):
+        out = os.path.join(self.folder, name)
+        result = subprocess.run(
+            ["node", str(RENDER), model, out, "--size", "200"],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return out
+
+
+    def test_3mf_without_a_model_fails_with_a_clear_error(self):
+        model = os.path.join(self.folder, "empty.3mf")
+        with zipfile.ZipFile(model, "w") as archive:
+            archive.writestr("unexpected.txt", "")
+        result = subprocess.run(
+            ["node", str(RENDER), model, os.path.join(self.folder, "invalid")],
+            capture_output=True,
+            text=True,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("parse_3mf: package has no 3D model", result.stderr)
 
     def test_frame_keeps_one_scale_for_before_and_after(self):
         short = os.path.join(self.folder, "short.stl")

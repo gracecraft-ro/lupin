@@ -1,20 +1,17 @@
 #!/usr/bin/env node
-// Render a binary STL to eight PNG views: iso, iso-cutaway, plus-x, minus-x,
-// plus-y, minus-y, plus-z, minus-z. Orthographic. Built-in Node modules only.
-// ASCII STL is not supported.
+// Render a binary STL or 3MF model to eight PNG views.
+// Python's standard library reads 3MF packages.
 //
-// Usage: node render_stl.mjs FILE.stl OUTDIR [--size 800] [--frame OTHER.stl]
-// --frame sets the scale and centre from the union of both files. For before
-// and after, give each side the other as --frame. A size change then shows.
-// iso-cutaway removes the half of the part nearest the iso camera, cut through
-// the centre. The cut face is drawn in a warm colour, so wall thickness shows.
-// Each part of the surface takes a colour from its palette, by its place in the part,
-// so a spot keeps its colour from every view.
+// Usage: node render_stl.mjs FILE.stl|FILE.3mf OUTDIR [--size 800] [--frame OTHER.stl|OTHER.3mf]
+// --frame sets the scale and centre from both files.
+// iso-cutaway shows the half of the model farthest from the camera.
 // Then tile the views with visual_evidence.py sheet, which adds the captions.
 
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { deflateSync } from "node:zlib";
 import { basename, extname, join } from "node:path";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 
 const SUPERSAMPLE = 2; // render at 2x size, then average 2x2 blocks
 const MARGIN = 0.86; // the model fills this share of the square image
@@ -31,8 +28,8 @@ let cutFace = null; // cut face colour as 0 to 255. main sets it from --theme.
 const DEFAULT_BASE = "#D6D6D6"; // light grey centre, used when a palette has no base
 const PALETTE_SPREAD = 1.9; // how far an anchor pulls the colour from the centre
 const EXPOSURE = 2.2; // scales the summed light before the roll-off
-const SKY_LIGHT = [0.7, 0.72, 0.76]; // ambient light from above
-const GROUND_LIGHT = [0.5, 0.44, 0.38]; // warm bounce from below
+const SKY_LIGHT = [0.45, 0.48, 0.54]; // directional light carries more face contrast
+const GROUND_LIGHT = [0.22, 0.19, 0.16];
 const RIM = [0.8, 0.88, 1.0]; // cool light on edges turned away from the camera
 const RIM_GAIN = 0.35;
 const RIM_POWER = 3;
@@ -82,10 +79,50 @@ function normalize(v) {
 // Light directions are in camera space: x right, y up on screen, z toward the camera.
 // The same lights light every view, so each view is lit the same way.
 const LIGHTS = [
-  { dir: normalize([-0.45, 0.6, 0.66]), colour: [1.0, 0.93, 0.82], gain: 0.7 }, // key, upper left
-  { dir: normalize([0.8, -0.25, 0.55]), colour: [0.85, 0.9, 1.0], gain: 0.2 }, // fill, right
-  { dir: normalize([-0.95, 0.12, 0.28]), colour: [1.0, 0.97, 0.9], gain: 0.55 }, // raking, low from the left
+  { dir: normalize([-0.45, 0.6, 0.66]), colour: [1.0, 0.93, 0.82], gain: 0.85 }, // key, upper left
+  { dir: normalize([0.8, -0.25, 0.55]), colour: [0.85, 0.9, 1.0], gain: 0.18 }, // fill, right
+  { dir: normalize([-0.95, 0.12, 0.28]), colour: [1.0, 0.97, 0.9], gain: 0.65 }, // raking, low from the left
 ].map((light) => ({ ...light, half: normalize([light.dir[0], light.dir[1], light.dir[2] + 1]) }));
+
+// Returns a flat vertex array and optional per-triangle albedos.
+function readModel(file) {
+  if (extname(file).toLowerCase() === ".3mf") {
+    const parser = fileURLToPath(new URL("./parse_3mf.py", import.meta.url));
+    const result = spawnSync("python3", [parser, file], {
+      encoding: "utf8",
+      maxBuffer: 512 * 1024 * 1024,
+    });
+    if (result.error) die(`cannot read 3MF: ${result.error.message}`);
+    if (result.status !== 0) die(result.stderr.trim() || "cannot read 3MF");
+    let triangles;
+    try {
+      triangles = JSON.parse(result.stdout);
+    } catch {
+      die("3MF parser returned invalid data");
+    }
+    const firstPieceByColor = new Map();
+    const sharedMaterials = new Set();
+    for (const triangle of triangles) {
+      for (const hex of triangle.colors) {
+        if (hex === null) continue;
+        const firstPiece = firstPieceByColor.get(hex);
+        if (firstPiece === undefined) firstPieceByColor.set(hex, triangle.piece);
+        else if (firstPiece !== triangle.piece) sharedMaterials.add(hex);
+      }
+    }
+    const tris = new Float64Array(triangles.length * 9);
+    const albedos = [];
+    const pieceAlbedos = [];
+    for (let f = 0; f < triangles.length; f++) {
+      const triangle = triangles[f];
+      const colors = triangle.colors.map((hex) => materialAlbedo(hex, triangle.piece, sharedMaterials, pieceAlbedos));
+      for (let k = 0; k < 3; k++) tris.set(triangle.vertices[k], f * 9 + k * 3);
+      albedos.push(colors);
+    }
+    return { tris, albedos };
+  }
+  return { tris: readBinarySTL(readFileSync(file)), albedos: null };
+}
 
 // Returns Float64Array of 9 numbers per triangle: three corners, x y z each.
 function readBinarySTL(buf) {
@@ -105,6 +142,7 @@ function readBinarySTL(buf) {
   }
   return tris;
 }
+
 
 // Outward faces give a positive signed volume. A file wound the other way is turned around.
 function orientOutward(tris) {
@@ -182,6 +220,16 @@ function albedoAt(p, bounds, palette) {
   });
 }
 
+// The STL palette varies by position. Keep that depth cue without changing 3MF material hues.
+function materialReliefAt(p, bounds, albedo) {
+  const t = [0, 1, 2].map((k) => {
+    const span = bounds.hi[k] - bounds.lo[k];
+    return span > 0 ? (p[k] - bounds.lo[k]) / span : 0.5;
+  });
+  const gain = 0.72 + 0.56 * (t[0] + t[1] + t[2]) / 3;
+  return albedo.map((value) => value * gain);
+}
+
 // Named palettes. Colours are hex sRGB. anchors are x, y, z. base is the centre colour.
 const PALETTES = {
   rainbow: { anchors: ["#F2A3B3", "#A8E0CC", "#A9C6F0"] },
@@ -196,10 +244,37 @@ const PALETTES = {
 };
 
 const HEX = /^#[0-9A-Fa-f]{6}$/;
+const PIECE_TINT_STRENGTH = 0.45;
+const PIECE_TINTS = [
+  "#377EB8",
+  "#4DAF4A",
+  "#984EA3",
+  "#FF7F00",
+  "#00A6A6",
+  "#F781BF",
+  "#A65628",
+  "#E41A1C",
+].map((hex) => hexToRgb(hex).map((v) => v ** 2.2));
 
 // sRGB 0 to 1 from a hex colour.
 function hexToRgb(hex) {
   return [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+}
+
+function materialAlbedo(hex, piece, sharedMaterials, caches) {
+  let cache = caches[piece];
+  if (!cache) caches[piece] = cache = new Map();
+  if (!cache.has(hex)) {
+    const tint = PIECE_TINTS[piece % PIECE_TINTS.length];
+    const source = hex === null ? null : hexToRgb(hex).map((v) => v ** 2.2);
+    const albedo = source === null
+      ? tint
+      : sharedMaterials.has(hex)
+        ? source.map((value, channel) => value * (1 - PIECE_TINT_STRENGTH) + tint[channel] * PIECE_TINT_STRENGTH)
+        : source;
+    cache.set(hex, albedo);
+  }
+  return cache.get(hex);
 }
 
 // Palette from a spec: { anchors: [3 hex colours], base?: hex colour }.
@@ -255,11 +330,11 @@ function centreOf(bounds) {
   return [0, 1, 2].map((k) => (bounds.lo[k] + bounds.hi[k]) / 2);
 }
 
-// Keep the part on the far side of the cut: where dot(p, fwd) >= planeDepth.
-// Triangles that cross the cut are split. Normals are interpolated along the cut.
-function clipFar(tris, normals, fwd, planeDepth) {
+// Keep the part on the far side of the cut, and retain each triangle's colour.
+function clipFar(tris, normals, fwd, planeDepth, albedos) {
   const outTris = [];
   const outNormals = [];
+  const outAlbedos = [];
   for (let f = 0; f < tris.length / 9; f++) {
     const verts = [0, 1, 2].map((k) => {
       const p = [tris[f * 9 + k * 3], tris[f * 9 + k * 3 + 1], tris[f * 9 + k * 3 + 2]];
@@ -284,10 +359,16 @@ function clipFar(tris, normals, fwd, planeDepth) {
         outTris.push(...v.p);
         outNormals.push(...v.n);
       }
+      if (albedos) outAlbedos.push(albedos[f]);
     }
   }
-  return { tris: Float64Array.from(outTris), normals: Float64Array.from(outNormals) };
+  return {
+    tris: Float64Array.from(outTris),
+    normals: Float64Array.from(outNormals),
+    albedos: albedos ? outAlbedos : null,
+  };
 }
+
 
 // Write the nearest triangle at each pixel. back is 1 when that face points away
 // from the camera. After a cut, that means the ray starts inside the part.
@@ -397,7 +478,7 @@ function litColour(n, upCam, ao, edge, albedo) {
   });
 }
 
-function renderView(tris, normals, fwd, up, size, frame, cutDepth, bounds, palette) {
+function renderView(tris, normals, fwd, up, size, frame, cutDepth, bounds, palette, albedos) {
   const toCam = [-fwd[0], -fwd[1], -fwd[2]];
   const [right, trueUp] = basis(fwd, up);
   const b = screenBounds(tris, right, trueUp);
@@ -413,7 +494,7 @@ function renderView(tris, normals, fwd, up, size, frame, cutDepth, bounds, palet
   const cx = (b.minX + b.maxX) / 2;
   const cy = (b.minY + b.maxY) / 2;
 
-  const solid = cutDepth === null ? { tris, normals } : clipFar(tris, normals, fwd, cutDepth);
+  const solid = cutDepth === null ? { tris, normals, albedos } : clipFar(tris, normals, fwd, cutDepth, albedos);
   const pixels = size * size;
   const buf = {
     depth: new Float64Array(pixels).fill(Infinity),
@@ -435,7 +516,9 @@ function renderView(tris, normals, fwd, up, size, frame, cutDepth, bounds, palet
       v.map((p) => size / 2 - (dot(p, trueUp) - cy) * scale),
       v.map((p) => dot(p, fwd)), // smaller is nearer the camera
       n.map((q) => [dot(q, right), dot(q, trueUp), dot(q, toCam)]),
-      v.map((p) => albedoAt(p, bounds, palette)),
+      solid.albedos
+        ? v.map((p, k) => materialReliefAt(p, bounds, solid.albedos[f][k]))
+        : v.map((p) => albedoAt(p, bounds, palette)),
       back,
     );
   }
@@ -563,7 +646,7 @@ function parseArgs(argv) {
     }
   }
   if (positional.length !== 2) {
-    die("usage: node render_stl.mjs FILE.stl OUTDIR [--size 800] [--frame OTHER.stl] [--palette NAME | --palette-file FILE] [--theme NAME]");
+    die("usage: node render_stl.mjs FILE.stl|FILE.3mf OUTDIR [--size 800] [--frame OTHER.stl|OTHER.3mf] [--palette NAME | --palette-file FILE] [--theme NAME]");
   }
   return { file: positional[0], outDir: positional[1], size, frameFile, palette, paletteFile, theme };
 }
@@ -577,9 +660,10 @@ function main() {
     edge: hexToRgb(THEMES[theme].ground_edge).map((v) => v * 255),
   };
   cutFace = hexToRgb(THEMES[theme].cut).map((v) => v * 255);
-  const tris = readBinarySTL(readFileSync(file));
+  const model = readModel(file);
+  const tris = model.tris;
   orientOutward(tris);
-  const frame = frameFile ? readBinarySTL(readFileSync(frameFile)) : null;
+  const frame = frameFile ? readModel(frameFile).tris : null;
   const normals = cornerNormals(tris);
   // Bounds cover both files, so before and after share one colour mapping and one cut.
   const bounds = boundsOf(frame ? [tris, frame] : [tris]);
@@ -594,7 +678,7 @@ function main() {
     if (name === "iso") jobs.push(["iso-cutaway", fwd, up, cutDepth]);
   }
   for (const [name, fwd, up, cut] of jobs) {
-    const big = renderView(tris, normals, normalize(fwd), up, size * SUPERSAMPLE, frame, cut, bounds, palette);
+    const big = renderView(tris, normals, normalize(fwd), up, size * SUPERSAMPLE, frame, cut, bounds, palette, model.albedos);
     const rgb = downsample(big, size);
     const path = join(outDir, `${stem}-${name}.png`);
     writeFileSync(path, encodePNG(size, size, rgb));
