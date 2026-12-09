@@ -6455,6 +6455,33 @@ def test_debrief_page_for_a_worker_debrief_shows_the_digest_above_the_full_text(
     assert "Written on jesus" in body
 
 
+def test_debrief_article_headline_is_the_digest_headline_and_pictures_render(tmp_path, monkeypatch, redis_port, flush_redis):
+    monkeypatch.setattr(serve, "STATE_DIR", str(tmp_path))
+    monkeypatch.setattr(serve.socket, "gethostname", lambda: "pihome")
+    image_id = "11111111-0000-4000-8000-000000000001"
+    digest_text = f"# Export dialog now keeps its size\n- One line\n![Export dialog](https://github.com/user-attachments/assets/{image_id})\n"
+    _publish_entry(redis_port, "jesus", "widgets", "20261002-090000.md", digest_text=digest_text)
+
+    handler = _get_handler("/debrief?machine=jesus&repo=widgets&file=20261002-090000.md", {"redis_host": "127.0.0.1", "redis_port": redis_port})
+    handler.do_GET()
+
+    body = handler.reply.call_args.args[0].decode()
+    assert "<h2 style='margin-top:0'>Export dialog now keeps its size</h2>" in body
+    assert "debrief without a summary yet" not in body
+    assert f"/image?id={image_id}" in body and body.count("<img ") >= 1
+
+
+def test_debrief_article_headline_falls_back_when_the_digest_has_no_headline(tmp_path, monkeypatch, redis_port, flush_redis):
+    monkeypatch.setattr(serve, "STATE_DIR", str(tmp_path))
+    monkeypatch.setattr(serve.socket, "gethostname", lambda: "pihome")
+    _publish_entry(redis_port, "jesus", "widgets", "20261002-090000.md", digest_text="- Only a line\n")
+
+    handler = _get_handler("/debrief?machine=jesus&repo=widgets&file=20261002-090000.md", {"redis_host": "127.0.0.1", "redis_port": redis_port})
+    handler.do_GET()
+
+    assert "<h2 style='margin-top:0'>widgets debrief</h2>" in handler.reply.call_args.args[0].decode()
+
+
 def test_debrief_page_for_a_worker_debrief_that_is_not_published_is_404(tmp_path, monkeypatch, redis_port, flush_redis):
     monkeypatch.setattr(serve, "STATE_DIR", str(tmp_path))
     monkeypatch.setattr(serve.socket, "gethostname", lambda: "pihome")

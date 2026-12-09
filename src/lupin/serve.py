@@ -4314,7 +4314,9 @@ def _paper_masthead(now: datetime, repo: str, window: str, has_items: bool) -> s
 
 def render_debrief_article(item: dict, markdown: str, entry: dict | None, *, machine: str, remote: bool) -> bytes:
     """One debrief as an article: the digest story on top, the full record below."""
-    title = _paper_title(item) if entry else f"Debrief: {item['repo']}"
+    # The item has no digest text. Take it, and the quiet and record-only flags, from the entry.
+    story_item = {**item, **{key: entry.get(key) for key in ("digest", "quiet", "record_only")}} if entry else item
+    title = _paper_title(story_item) if entry else f"Debrief: {item['repo']}"
     story = ""
     if entry and entry.get("digest"):
         story = (
