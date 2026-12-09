@@ -744,9 +744,12 @@ def _server_running(session: str) -> bool:
     return result.get("running") is True or result.get("status") == "running"
 
 
-def _workspaces(session: str) -> list[dict]:
+def _workspaces(session: str, *, strict: bool = False) -> list[dict]:
     result = _herdr_json(session, "workspace", "list")
-    rows = [row for row in result.get("workspaces", []) if isinstance(row, dict)]
+    workspace_rows = result.get("workspaces")
+    if strict and not isinstance(workspace_rows, list):
+        raise HerdrError("Herdr workspace list response did not include workspaces")
+    rows = [row for row in (workspace_rows or []) if isinstance(row, dict)]
     if any("root_pane" not in row for row in rows):
         # Some Herdr versions list workspaces without their root pane.
         panes = [
@@ -2804,7 +2807,11 @@ def stop_loop(repo: str, *, force: bool = False, grace: float = HANDOFF_GRACE_S)
         handoff_outcome = "no_workspace"
         try:
             session = _start_server_for_read(repo, metadata)
-            workspace = _find_workspace(session, metadata)
+            workspaces = _workspaces(session, strict=True)
+            workspace = next(
+                (row for row in workspaces if _workspace_id(row) == metadata.get("workspace_id")),
+                None,
+            )
         except LoopError as exc:
             if not force:
                 raise

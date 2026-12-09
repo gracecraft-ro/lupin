@@ -419,7 +419,10 @@ def test_stop_closes_only_loop_workspace_and_stops_empty_session(
     )
     monkeypatch.setattr(loop_runtime, "_workspace_id", lambda workspace: workspace["id"])
     monkeypatch.setattr(loop_runtime, "_herdr_json", lambda session, *args: actions.append((session, args)) or {})
-    monkeypatch.setattr(loop_runtime, "_workspaces", lambda session: other_workspaces)
+    monkeypatch.setattr(
+        loop_runtime, "_workspaces",
+        lambda session, strict=False: [{"id": "workspace-1"}] if strict else other_workspaces,
+    )
     monkeypatch.setattr(loop_runtime, "_write_metadata", lambda repo, value: writes.append(dict(value)))
 
     def run(argv, **kwargs):
@@ -1403,17 +1406,20 @@ def test_herdr_listings_keep_an_error_reply_as_no_rows(monkeypatch):
 @pytest.mark.parametrize(
     "helper, error",
     [
-        ("_find_workspace", loop_runtime.HerdrError("Herdr is busy")),
+        ("_workspaces", loop_runtime.HerdrError("Herdr is busy")),
         ("_start_server_for_read", loop_runtime.LoopError("could not start Herdr server")),
     ],
 )
 def test_stop_force_stops_the_unit_when_herdr_cannot_be_read(monkeypatch, tmp_path: Path, helper, error):
     _stop_harness(monkeypatch, tmp_path, agent=None)
 
-    def unreadable(*args):
+    def unreadable(*args, **kwargs):
         raise error
 
-    monkeypatch.setattr(loop_runtime, helper, unreadable)
+    monkeypatch.setattr(
+        loop_runtime, helper if helper == "_start_server_for_read" else "_workspaces",
+        unreadable,
+    )
     commands = []
 
     def run(argv, **kwargs):
@@ -1432,10 +1438,10 @@ def test_stop_force_stops_the_unit_when_herdr_cannot_be_read(monkeypatch, tmp_pa
 def test_stop_without_force_still_raises_when_herdr_cannot_be_read(monkeypatch, tmp_path: Path):
     _stop_harness(monkeypatch, tmp_path, agent=None)
 
-    def busy(*args):
+    def busy(*args, **kwargs):
         raise loop_runtime.HerdrError("Herdr is busy")
 
-    monkeypatch.setattr(loop_runtime, "_find_workspace", busy)
+    monkeypatch.setattr(loop_runtime, "_workspaces", busy)
 
     with pytest.raises(loop_runtime.HerdrError, match="Herdr is busy"):
         loop_runtime.stop_loop("widgets")
@@ -1444,7 +1450,9 @@ def test_stop_without_force_still_raises_when_herdr_cannot_be_read(monkeypatch, 
 def test_stop_without_force_raises_when_a_legacy_session_cannot_be_listed(monkeypatch, tmp_path: Path):
     _stop_harness(monkeypatch, tmp_path, agent=None)
 
-    def busy(session):
+    def busy(session, strict=False):
+        if strict:
+            return [{"id": "workspace-1"}]
         raise loop_runtime.HerdrError("Herdr is busy")
 
     monkeypatch.setattr(loop_runtime, "_workspaces", busy)
@@ -1505,7 +1513,10 @@ def _stop_harness(monkeypatch, tmp_path: Path, *, agent: dict | None, prompt_err
     monkeypatch.setattr(loop_runtime, "_workspace_id", lambda workspace: workspace["id"])
     monkeypatch.setattr(loop_runtime, "_agent_for_workspace", lambda session, workspace_id: agent)
     monkeypatch.setattr(loop_runtime, "_herdr_json", lambda session, *args: actions.append(args) or {})
-    monkeypatch.setattr(loop_runtime, "_workspaces", lambda session: [])
+    monkeypatch.setattr(
+        loop_runtime, "_workspaces",
+        lambda session, strict=False: [{"id": "workspace-1"}] if strict else [],
+    )
     monkeypatch.setattr(loop_runtime, "_write_metadata", lambda repo, value: None)
     monkeypatch.setattr(loop_runtime, "_run", lambda argv, **kwargs: (0, "inactive"))
 
@@ -2475,21 +2486,26 @@ def _run_with_worktree(monkeypatch, tmp_path: Path, make_checkout):
 def test_stop_force_keeps_the_worktree_until_herdr_can_close_the_workspace(
     monkeypatch, tmp_path: Path, make_checkout
 ):
+    workspaces = loop_runtime._workspaces
     _, worktree, writes = _run_with_worktree(monkeypatch, tmp_path, make_checkout)
     metadata = loop_runtime._read_metadata("widgets")
     metadata.update(workspace_id="workspace-1", pane_id="pane-1")
     monkeypatch.setattr(loop_runtime, "_read_metadata", lambda repo: dict(metadata))
-    find_workspace = loop_runtime._find_workspace
+    monkeypatch.setattr(loop_runtime, "_workspaces", workspaces)
+    herdr_json = loop_runtime._herdr_json
+    original_branch = _git_out(worktree, "branch", "--show-current")
     commands = []
 
-    def busy(*args):
-        raise loop_runtime.HerdrError("Herdr is busy")
+    def busy_reply(session, *args, **kwargs):
+        if args == ("workspace", "list"):
+            return {"type": "error", "message": "busy"}
+        return herdr_json(session, *args, **kwargs)
 
     def run(argv, **kwargs):
         commands.append(argv)
         return (0, "active") if "is-active" in argv else (0, "")
 
-    monkeypatch.setattr(loop_runtime, "_find_workspace", busy)
+    monkeypatch.setattr(loop_runtime, "_herdr_json", busy_reply)
     monkeypatch.setattr(loop_runtime, "_run", run)
 
     loop_runtime.stop_loop("widgets", force=True)
@@ -2499,8 +2515,10 @@ def test_stop_force_keeps_the_worktree_until_herdr_can_close_the_workspace(
     assert writes[-1]["worktree"] == str(worktree)
     assert writes[-1]["branch"] == metadata["branch"]
     assert writes[-1]["workspace_id"] == metadata["workspace_id"]
+    assert _git_out(worktree, "branch", "--show-current") == original_branch
     assert writes[-1]["pane_id"] == metadata["pane_id"]
     assert writes[-1]["state"] == "needs_attention"
+    assert writes[-1]["reason"] == "herdr_unreadable"
     monkeypatch.setattr(loop_runtime, "_read_metadata", lambda repo: dict(writes[-1]))
     monkeypatch.setattr(loop_runtime, "_session_running", lambda session: False)
     monkeypatch.setattr(loop_runtime, "_run", lambda argv, **kwargs: (0, "inactive"))
@@ -2509,7 +2527,13 @@ def test_stop_force_keeps_the_worktree_until_herdr_can_close_the_workspace(
 
     assert not started
     assert worktree.is_dir()
-    monkeypatch.setattr(loop_runtime, "_find_workspace", find_workspace)
+    monkeypatch.setattr(
+        loop_runtime, "_herdr_json",
+        lambda session, *args, **kwargs: (
+            {"workspaces": [{"id": "workspace-1", "root_pane": {}}]}
+            if args == ("workspace", "list") else herdr_json(session, *args, **kwargs)
+        ),
+    )
 
     loop_runtime.stop_loop("widgets", force=True)
 
@@ -2517,6 +2541,35 @@ def test_stop_force_keeps_the_worktree_until_herdr_can_close_the_workspace(
     assert writes[-1]["state"] == "stopped"
     assert writes[-1]["workspace_id"] is None
     assert writes[-1]["pane_id"] is None
+
+
+def test_stop_without_force_keeps_worktree_when_workspace_list_is_keyless(
+    monkeypatch, tmp_path: Path, make_checkout
+):
+    workspaces = loop_runtime._workspaces
+    _, worktree, writes = _run_with_worktree(monkeypatch, tmp_path, make_checkout)
+    metadata = loop_runtime._read_metadata("widgets")
+    metadata.update(workspace_id="workspace-1", pane_id="pane-1")
+    monkeypatch.setattr(loop_runtime, "_workspaces", workspaces)
+    monkeypatch.setattr(loop_runtime, "_read_metadata", lambda repo: dict(metadata))
+    original_branch = _git_out(worktree, "branch", "--show-current")
+    herdr_json = loop_runtime._herdr_json
+
+    def busy_reply(session, *args, **kwargs):
+        if args == ("workspace", "list"):
+            return {"type": "error", "message": "busy"}
+        return herdr_json(session, *args, **kwargs)
+
+    monkeypatch.setattr(loop_runtime, "_herdr_json", busy_reply)
+
+    with pytest.raises(loop_runtime.HerdrError, match="did not include workspaces"):
+        loop_runtime.stop_loop("widgets")
+
+    assert worktree.is_dir()
+    assert _git_out(worktree, "branch", "--show-current") == original_branch
+    assert writes == []
+    assert metadata["workspace_id"] == "workspace-1"
+    assert metadata["pane_id"] == "pane-1"
 
 
 @pytest.mark.parametrize("change", ["untracked", "modified"])

@@ -703,7 +703,6 @@ def _stop_env(monkeypatch, tmp_path: Path):
     monkeypatch.setattr(loop_runtime, "CODE_DIR", tmp_path / "code")
     monkeypatch.setattr(loop_runtime, "_read_metadata", lambda repo: dict(metadata))
     monkeypatch.setattr(loop_runtime, "_start_server_for_read", lambda repo, data: data["session"])
-    monkeypatch.setattr(loop_runtime, "_find_workspace", lambda session, data: {"id": "workspace-1"})
     monkeypatch.setattr(
         loop_runtime, "_save_report",
         lambda repo, session, workspace, run_id=None: tmp_path / "report.log",
@@ -712,7 +711,10 @@ def _stop_env(monkeypatch, tmp_path: Path):
     monkeypatch.setattr(loop_runtime, "_agent_for_workspace", lambda session, workspace_id: None)
     monkeypatch.setattr(loop_runtime, "_herdr_json", lambda session, *args: actions.append(args) or {})
     monkeypatch.setattr(loop_runtime, "_herdr", lambda session, *args, timeout=0: actions.append(args) or "")
-    monkeypatch.setattr(loop_runtime, "_workspaces", lambda session: [])
+    monkeypatch.setattr(
+        loop_runtime, "_workspaces",
+        lambda session, strict=False: [{"id": "workspace-1"}] if strict else [],
+    )
     monkeypatch.setattr(loop_runtime, "_write_metadata", lambda repo, value: written.update(value))
     monkeypatch.setattr(loop_runtime, "_run", lambda argv, **kwargs: (0, "inactive"))
     return actions, written
