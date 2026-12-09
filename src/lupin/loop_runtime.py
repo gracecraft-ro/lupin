@@ -1707,6 +1707,18 @@ def start_loop(
             )
         if effort is not None and selected != "claude":
             raise LoopError("--effort requires --platform claude")
+        if selected == "omp" and _active_quota_provider(
+            {"platform": selected, "provider": provider, "model": model}
+        ) == "unknown":
+            message = (
+                "OMP requires --provider or --model with a provider, so Lupin can "
+                "watch quota; for example --model openai-codex/gpt-5.6-luna"
+            )
+            _log_event(
+                repo, {"run_id": run_id}, "error",
+                error_type="LoopError", message=message,
+            )
+            return False, message
         if selected == "claude" and model is None:
             message = (
                 "Claude requires --model; for example --model claude-sonnet-5-5"

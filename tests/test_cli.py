@@ -99,7 +99,7 @@ def test_run_creates_herdr_worker_metadata_and_systemd_unit(
 
     monkeypatch.setattr(loop_runtime, "_systemd_run", systemd_run)
 
-    assert cli.main(["run", "widgets", "--json"]) == 0
+    assert cli.main(["run", "widgets", "--platform", "omp", "--provider", "openai-codex", "--json"]) == 0
 
     result = json.loads(capsys.readouterr().out)
     assert result[0]["started"] is True

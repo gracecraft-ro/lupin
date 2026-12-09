@@ -729,7 +729,7 @@ def test_start_loop_starts_without_delegation_doc_and_skips_duplicate(
     ]
     assert options["claude_limits"] is False
 
-    started, message = loop_runtime.start_loop("widgets", platform="omp")
+    started, message = loop_runtime.start_loop("widgets", platform="omp", provider="openai-codex")
 
     assert not started
     assert message.startswith("skip widgets:")
@@ -1111,7 +1111,7 @@ def test_start_loop_refuses_a_running_loop_and_replaces_an_idle_one(
     monkeypatch.setattr(loop_runtime, "stop_loop", stop_loop)
     monkeypatch.setattr(loop_runtime, "_systemd_run", systemd_run)
 
-    started, message = loop_runtime.start_loop("widgets", platform="omp")
+    started, message = loop_runtime.start_loop("widgets", platform="omp", provider="openai-codex")
 
     assert started is start_expected, message
     assert stops == ([True] if start_expected else [])
@@ -1399,7 +1399,7 @@ def test_start_loop_works_while_the_shared_session_runs_other_loops(monkeypatch,
 
     monkeypatch.setattr(loop_runtime, "_systemd_run", systemd_run)
 
-    started, message = loop_runtime.start_loop("widgets", platform="omp")
+    started, message = loop_runtime.start_loop("widgets", platform="omp", provider="openai-codex")
 
     assert started, message
     assert loop_runtime._read_metadata("widgets")["session"] == loop_runtime.SESSION_NAME
@@ -1612,6 +1612,40 @@ def test_start_loop_refuses_null_claude_model_and_logs_skipped_profile(
         assert skipped == []
 
 
+@pytest.mark.parametrize(
+    "options",
+    [{}, {"model": "gpt-5"}],
+    ids=["no-provider-no-model", "bare-model"],
+)
+def test_start_loop_refuses_omp_run_whose_quota_provider_is_unknown(
+    monkeypatch, tmp_path: Path, make_checkout, options
+):
+    _, launches = _start_harness(monkeypatch, tmp_path, make_checkout)
+
+    started, message = loop_runtime.start_loop("widgets", platform="omp", **options)
+
+    assert not started
+    assert "--provider" in message and "--model" in message
+    assert "--model openai-codex/gpt-5.6-luna" in message
+    assert launches == []
+    assert loop_runtime._read_metadata("widgets") is None
+    assert not (tmp_path / "state" / "worktrees").exists()
+    run_id = loop_runtime.run_log.latest_run_id(loop_runtime.STATE_DIR, "widgets")
+    events = loop_runtime.run_log.read_events(loop_runtime.STATE_DIR, "widgets", run_id)
+    assert any(event["event"] == "error" for event in events)
+
+    for valid in (
+        {"provider": "openai-codex"},
+        {"model": "opencode-go/deepseek-v4.1-flash"},
+        {"provider": "opencode-go", "model": "gpt-5"},
+    ):
+        assert loop_runtime.start_loop("widgets", platform="omp", **valid)[0], valid
+        metadata = loop_runtime._read_metadata("widgets")
+        assert loop_runtime._active_quota_provider(metadata) != "unknown"
+        metadata["state"] = "stopped"
+        loop_runtime._write_metadata("widgets", metadata)
+
+
 @pytest.mark.parametrize("resume", [False, True])
 def test_refused_claude_run_keeps_the_previous_worktree(
     monkeypatch, tmp_path: Path, make_checkout, resume, capsys
@@ -1619,7 +1653,7 @@ def test_refused_claude_run_keeps_the_previous_worktree(
     from lupin import cli
 
     _, launches = _start_harness(monkeypatch, tmp_path, make_checkout)
-    assert loop_runtime.start_loop("widgets", platform="omp")[0]
+    assert loop_runtime.start_loop("widgets", platform="omp", provider="openai-codex")[0]
     metadata = loop_runtime._read_metadata("widgets")
     metadata["state"] = "stopped"
     loop_runtime._write_metadata("widgets", metadata)
@@ -1682,7 +1716,7 @@ def test_start_loop_refuses_a_checkout_with_an_unfinished_git_operation(
         marker.write_text(_git_out(checkout, "rev-parse", "HEAD") + "\n", encoding="utf-8")
 
     with pytest.raises(loop_runtime.LoopError) as error:
-        loop_runtime.start_loop("widgets", platform="omp")
+        loop_runtime.start_loop("widgets", platform="omp", provider="openai-codex")
 
     assert f"{label} in progress" in str(error.value)
     assert str(marker.resolve()) in str(error.value)
@@ -1704,7 +1738,7 @@ def test_start_loop_refuses_a_checkout_with_unmerged_files(monkeypatch, tmp_path
     assert _git_out(checkout, "ls-files", "-u")  # The index has unmerged entries.
 
     with pytest.raises(loop_runtime.LoopError, match=r"unmerged files: README\.md"):
-        loop_runtime.start_loop("widgets", platform="omp")
+        loop_runtime.start_loop("widgets", platform="omp", provider="openai-codex")
 
     assert launches == []
     assert loop_runtime._read_metadata("widgets") is None
@@ -1730,7 +1764,7 @@ def test_start_loop_refuses_a_directory_that_is_not_a_git_checkout(monkeypatch, 
     )
 
     with pytest.raises(loop_runtime.LoopError, match="git rev-parse failed"):
-        loop_runtime.start_loop("widgets", platform="omp")
+        loop_runtime.start_loop("widgets", platform="omp", provider="openai-codex")
 
 
 def test_start_loop_gives_each_run_a_new_branch_in_its_own_worktree(
@@ -1738,7 +1772,7 @@ def test_start_loop_gives_each_run_a_new_branch_in_its_own_worktree(
 ):
     checkout, launches = _start_harness(monkeypatch, tmp_path, make_checkout)
 
-    started, message = loop_runtime.start_loop("widgets", platform="omp")
+    started, message = loop_runtime.start_loop("widgets", platform="omp", provider="openai-codex")
 
     assert started, message
     worktree = Path(loop_runtime._read_metadata("widgets")["worktree"])
@@ -1808,7 +1842,7 @@ def _codegraph_events() -> list[dict]:
 def test_start_loop_builds_a_codegraph_index_in_the_new_worktree(monkeypatch, tmp_path: Path, make_checkout):
     checkout, launches, calls = _codegraph_harness(monkeypatch, tmp_path, make_checkout)
 
-    started, message = loop_runtime.start_loop("widgets", platform="omp")
+    started, message = loop_runtime.start_loop("widgets", platform="omp", provider="openai-codex")
 
     assert started, message
     worktree = Path(loop_runtime._read_metadata("widgets")["worktree"])
@@ -1832,7 +1866,7 @@ def test_start_loop_skips_the_codegraph_index_when_it_cannot_be_built(
 ):
     checkout, launches, calls = _codegraph_harness(monkeypatch, tmp_path, make_checkout, **options)
 
-    started, message = loop_runtime.start_loop("widgets", platform="omp")
+    started, message = loop_runtime.start_loop("widgets", platform="omp", provider="openai-codex")
 
     assert started, message
     assert len(launches) == 1
@@ -1861,7 +1895,7 @@ def test_start_loop_still_starts_when_the_codegraph_index_fails(
         monkeypatch, tmp_path, make_checkout, script=script
     )
 
-    started, message = loop_runtime.start_loop("widgets", platform="omp")
+    started, message = loop_runtime.start_loop("widgets", platform="omp", provider="openai-codex")
 
     assert started, message
     assert len(launches) == 1
@@ -1872,10 +1906,10 @@ def test_start_loop_still_starts_when_the_codegraph_index_fails(
 
 def test_resume_does_not_build_the_codegraph_index_again(monkeypatch, tmp_path: Path, make_checkout):
     checkout, launches, calls = _codegraph_harness(monkeypatch, tmp_path, make_checkout)
-    loop_runtime.start_loop("widgets", platform="omp")
+    loop_runtime.start_loop("widgets", platform="omp", provider="openai-codex")
     _set_state("widgets", "stopped")
 
-    started, message = loop_runtime.start_loop("widgets", platform="omp", resume=True)
+    started, message = loop_runtime.start_loop("widgets", platform="omp", provider="openai-codex", resume=True)
 
     assert started, message
     assert len(calls.read_text(encoding="utf-8").splitlines()) == 1  # Only the first run.
@@ -1996,7 +2030,7 @@ def test_start_loop_removes_its_new_worktree_when_the_service_does_not_start(
     checkout, _ = _start_harness(monkeypatch, tmp_path, make_checkout)
     monkeypatch.setattr(loop_runtime, "_systemd_run", lambda *args, **kwargs: (1, "boom"))
 
-    started, message = loop_runtime.start_loop("widgets", platform="omp")
+    started, message = loop_runtime.start_loop("widgets", platform="omp", provider="openai-codex")
 
     assert (started, message) == (False, "boom")
     assert list((tmp_path / "state" / "worktrees" / "widgets").iterdir()) == []
@@ -2054,7 +2088,7 @@ def test_run_reports_immediate_failure_and_cleans_only_when_safe(
 
     monkeypatch.setattr(loop_runtime, "_systemd_run", worker_fails)
 
-    assert cli.main(["run", "widgets", "--platform", "omp"]) == 1
+    assert cli.main(["run", "widgets", "--platform", "omp", "--provider", "openai-codex"]) == 1
     output = capsys.readouterr().out
     assert "worker" in output
     assert bool(stopped) is expect_stop
@@ -2097,7 +2131,7 @@ def test_start_loop_reports_a_worktree_git_keeps_when_the_service_does_not_start
 
     monkeypatch.setattr(loop_runtime, "_systemd_run", fail_and_lock)
 
-    started, message = loop_runtime.start_loop("widgets", platform="omp")
+    started, message = loop_runtime.start_loop("widgets", platform="omp", provider="openai-codex")
 
     assert started is False
     assert message.startswith(f"boom; worktree kept at {locked[0]}")
@@ -2128,7 +2162,7 @@ def _run_with_worktree(monkeypatch, tmp_path: Path, make_checkout):
     Return the checkout, the worktree, and the list of saved loop states.
     """
     checkout, _ = _start_harness(monkeypatch, tmp_path, make_checkout)
-    loop_runtime.start_loop("widgets", platform="omp")
+    loop_runtime.start_loop("widgets", platform="omp", provider="openai-codex")
     metadata = loop_runtime._read_metadata("widgets")
     _stop_harness(monkeypatch, tmp_path, agent=None)
     writes = []
@@ -2503,11 +2537,11 @@ def test_next_prompt_names_the_kept_handoff_file_only_when_it_exists(monkeypatch
 
 def test_resume_reuses_the_recorded_worktree(monkeypatch, tmp_path: Path, make_checkout):
     checkout, launches = _start_harness(monkeypatch, tmp_path, make_checkout)
-    loop_runtime.start_loop("widgets", platform="omp")
+    loop_runtime.start_loop("widgets", platform="omp", provider="openai-codex")
     worktree = Path(loop_runtime._read_metadata("widgets")["worktree"])
     _set_state("widgets", "stopped")
 
-    started, message = loop_runtime.start_loop("widgets", platform="omp", resume=True)
+    started, message = loop_runtime.start_loop("widgets", platform="omp", provider="openai-codex", resume=True)
 
     assert started, message
     assert Path(loop_runtime._read_metadata("widgets")["worktree"]) == worktree
@@ -2517,7 +2551,7 @@ def test_resume_reuses_the_recorded_worktree(monkeypatch, tmp_path: Path, make_c
 
 def test_resume_refuses_a_missing_worktree_and_names_it(monkeypatch, tmp_path: Path, make_checkout):
     checkout, launches = _start_harness(monkeypatch, tmp_path, make_checkout)
-    loop_runtime.start_loop("widgets", platform="omp")
+    loop_runtime.start_loop("widgets", platform="omp", provider="openai-codex")
     worktree = Path(loop_runtime._read_metadata("widgets")["worktree"])
     _set_state("widgets", "stopped")
     shutil.rmtree(worktree)
@@ -2525,7 +2559,7 @@ def test_resume_refuses_a_missing_worktree_and_names_it(monkeypatch, tmp_path: P
     launched = len(launches)
 
     with pytest.raises(loop_runtime.LoopError, match=re.escape(str(worktree))):
-        loop_runtime.start_loop("widgets", platform="omp", resume=True)
+        loop_runtime.start_loop("widgets", platform="omp", provider="openai-codex", resume=True)
 
     assert len(launches) == launched
     assert _worktree_count(checkout) == 1  # No new worktree.
@@ -2533,7 +2567,7 @@ def test_resume_refuses_a_missing_worktree_and_names_it(monkeypatch, tmp_path: P
 
 def test_resume_refuses_a_worktree_on_another_branch(monkeypatch, tmp_path: Path, make_checkout):
     checkout, launches = _start_harness(monkeypatch, tmp_path, make_checkout)
-    loop_runtime.start_loop("widgets", platform="omp")
+    loop_runtime.start_loop("widgets", platform="omp", provider="openai-codex")
     value = loop_runtime._read_metadata("widgets")
     worktree = Path(value["worktree"])
     value["branch"] = "lupin-loop/other"
@@ -2542,7 +2576,7 @@ def test_resume_refuses_a_worktree_on_another_branch(monkeypatch, tmp_path: Path
     launched = len(launches)
 
     with pytest.raises(loop_runtime.LoopError, match=re.escape(str(worktree))):
-        loop_runtime.start_loop("widgets", platform="omp", resume=True)
+        loop_runtime.start_loop("widgets", platform="omp", provider="openai-codex", resume=True)
 
     assert len(launches) == launched
 
@@ -2551,11 +2585,11 @@ def test_start_loop_removes_the_previous_clean_worktree_first(
     monkeypatch, tmp_path: Path, make_checkout
 ):
     checkout, _ = _start_harness(monkeypatch, tmp_path, make_checkout)
-    loop_runtime.start_loop("widgets", platform="omp")
+    loop_runtime.start_loop("widgets", platform="omp", provider="openai-codex")
     first = Path(loop_runtime._read_metadata("widgets")["worktree"])
     _set_state("widgets", "stopped")
 
-    started, message = loop_runtime.start_loop("widgets", platform="omp")
+    started, message = loop_runtime.start_loop("widgets", platform="omp", provider="openai-codex")
 
     assert started, message
     second = Path(loop_runtime._read_metadata("widgets")["worktree"])
@@ -2568,13 +2602,13 @@ def test_start_loop_warns_and_starts_when_the_previous_worktree_has_changes(
     monkeypatch, tmp_path: Path, make_checkout
 ):
     checkout, launches = _start_harness(monkeypatch, tmp_path, make_checkout)
-    loop_runtime.start_loop("widgets", platform="omp")
+    loop_runtime.start_loop("widgets", platform="omp", provider="openai-codex")
     first = Path(loop_runtime._read_metadata("widgets")["worktree"])
     (first / "README.md").write_text("unsaved work\n", encoding="utf-8")
     _set_state("widgets", "stopped")
     launched = len(launches)
 
-    started, message = loop_runtime.start_loop("widgets", platform="omp")
+    started, message = loop_runtime.start_loop("widgets", platform="omp", provider="openai-codex")
 
     assert started is True
     assert "started widgets" in message
@@ -2619,7 +2653,7 @@ def test_start_failure_cleans_up_and_records_the_run_as_failed(
     else:
         monkeypatch.setattr(loop_runtime, step, lambda *args, **kwargs: fail())
 
-    started, message = loop_runtime.start_loop("widgets", platform="omp")
+    started, message = loop_runtime.start_loop("widgets", platform="omp", provider="openai-codex")
 
     assert started is False
     metadata = loop_runtime._read_metadata("widgets")
@@ -2632,7 +2666,7 @@ def test_start_failure_cleans_up_and_records_the_run_as_failed(
         assert _git_out(checkout, "branch", "--list", "lupin-loop/*") == ""
         assert _worktree_count(checkout) == 1
         monkeypatch.setattr(loop_runtime, step, real)
-        assert loop_runtime.start_loop("widgets", platform="omp")[0] is True
+        assert loop_runtime.start_loop("widgets", platform="omp", provider="openai-codex")[0] is True
         return
     (run_dir,) = worktrees.iterdir()
     assert f"worktree kept at {run_dir}" in message
@@ -2642,7 +2676,7 @@ def test_start_failure_cleans_up_and_records_the_run_as_failed(
     assert (run_dir / "unsaved.txt").read_text(encoding="utf-8") == "work\n"
     assert metadata["worktree"] == str(run_dir)
     monkeypatch.setattr(loop_runtime, step, real)
-    started, message = loop_runtime.start_loop("widgets", platform="omp")
+    started, message = loop_runtime.start_loop("widgets", platform="omp", provider="openai-codex")
     assert started is True
     assert f"{run_dir}: it has changes" in message
 
@@ -2651,7 +2685,7 @@ def test_resume_failure_keeps_the_recorded_worktree_and_records_it_as_failed(
     monkeypatch, tmp_path: Path, make_checkout
 ):
     checkout, _ = _start_harness(monkeypatch, tmp_path, make_checkout)
-    loop_runtime.start_loop("widgets", platform="omp")
+    loop_runtime.start_loop("widgets", platform="omp", provider="openai-codex")
     worktree = Path(loop_runtime._read_metadata("widgets")["worktree"])
     _set_state("widgets", "stopped")
 
@@ -2660,7 +2694,7 @@ def test_resume_failure_keeps_the_recorded_worktree_and_records_it_as_failed(
 
     monkeypatch.setattr(loop_runtime, "_systemd_run", fail)
 
-    started, message = loop_runtime.start_loop("widgets", platform="omp", resume=True)
+    started, message = loop_runtime.start_loop("widgets", platform="omp", provider="openai-codex", resume=True)
 
     assert (started, message) == (False, "forced _systemd_run")
     assert worktree.is_dir()
@@ -2682,7 +2716,7 @@ def test_start_failure_records_failed_when_the_handoff_copy_raises(
 
     # Follow-up: an OSError is not a LoopError, so it still escapes start_loop.
     with pytest.raises(OSError, match="disk full"):
-        loop_runtime.start_loop("widgets", platform="omp")
+        loop_runtime.start_loop("widgets", platform="omp", provider="openai-codex")
 
     assert loop_runtime._read_metadata("widgets")["state"] == "failed"
 
@@ -2732,7 +2766,7 @@ def test_start_loop_branches_from_the_fetched_remote_default_branch(
     _git_as(clone, "push", "-q", "origin", "main")
     remote_main = _git_out(origin, "rev-parse", "main")
 
-    started, message = loop_runtime.start_loop("widgets", platform="omp")
+    started, message = loop_runtime.start_loop("widgets", platform="omp", provider="openai-codex")
 
     assert started, message
     worktree = Path(loop_runtime._read_metadata("widgets")["worktree"])
@@ -2744,7 +2778,7 @@ def test_start_loop_refuses_when_fetch_fails(monkeypatch, tmp_path: Path, make_c
     _git_out(checkout, "remote", "set-url", "origin", str(tmp_path / "missing.git"))
 
     with pytest.raises(loop_runtime.LoopError, match="git fetch failed"):
-        loop_runtime.start_loop("widgets", platform="omp")
+        loop_runtime.start_loop("widgets", platform="omp", provider="openai-codex")
 
     assert launches == []
     assert loop_runtime._read_metadata("widgets") is None
@@ -2901,9 +2935,9 @@ def test_start_loop_runs_a_second_loop_on_the_same_repo(monkeypatch, tmp_path: P
 
     monkeypatch.setattr(loop_runtime, "_systemd_run", systemd_run)
 
-    first_ok, _ = loop_runtime.start_loop("widgets")
-    second_ok, _ = loop_runtime.start_loop("widgets~2")
-    again_ok, again_message = loop_runtime.start_loop("widgets~2")
+    first_ok, _ = loop_runtime.start_loop("widgets", provider="openai-codex")
+    second_ok, _ = loop_runtime.start_loop("widgets~2", provider="openai-codex")
+    again_ok, again_message = loop_runtime.start_loop("widgets~2", provider="openai-codex")
 
     assert first_ok and second_ok
     assert not again_ok and "widgets~2" in again_message

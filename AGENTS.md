@@ -199,10 +199,11 @@ attention, and the monitor keeps renewing its claim while it waits.
 a configured alternate provider has fresh, usable quota.
 
 Explicit `--platform`, `--provider`, or `--model` selects one fixed orchestrator
-for the run, and skips profile routing. For OMP, use `--platform omp`, and
-optionally `--provider openai-codex|opencode-go` or `--model MODEL`. `openai`
-and `openai/MODEL` still work as aliases for `openai-codex` and
-`openai-codex/MODEL`. Examples: `--model openai-codex/gpt-5.6-luna`, `--model
+for the run, and skips profile routing. For OMP, use `--platform omp` with
+`--provider openai-codex|opencode-go`, `--model PROVIDER/MODEL`, or both. Lupin
+refuses an OMP run with neither, and one with a model that has no provider. It
+cannot watch quota for that run. `openai` and `openai/MODEL` still work as
+aliases for `openai-codex` and `openai-codex/MODEL`. Examples: `--model openai-codex/gpt-5.6-luna`, `--model
 opencode-go/deepseek-v4.1-flash:xhigh`. Set auto-compaction for the selected
 model in OMP, near 200k tokens. Lupin passes the model to OMP. It does not set
 or check OMP's compaction. These options work with `run` and `once`, and future
