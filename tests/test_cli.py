@@ -67,6 +67,37 @@ def test_route_command_excludes_multiple_providers(monkeypatch, capsys):
     assert payload["provider"] == "openai"
 
 
+@pytest.mark.parametrize("category", ["coding", "general", "frontend-ui", "translation", "prose", "cad-spatial"])
+@pytest.mark.parametrize("size", ["size-xs", "size-s", "size-m", "size-l", "size-xl", "size-?"])
+def test_route_with_failing_claude_quota_read_never_prints_opus(
+    monkeypatch, tmp_path, capsys, caplog, category, size
+):
+    """#374: a 429 on the Claude quota read must not leave Opus as the pick."""
+    import urllib.error
+
+    credentials = tmp_path / "credentials.json"
+    credentials.write_text('{"claudeAiOauth": {"accessToken": "t"}}', encoding="utf-8")
+    monkeypatch.setattr(quota, "CLAUDE_CREDENTIALS_FILE", str(credentials))
+    monkeypatch.setattr(quota, "run", lambda *args, **kwargs: (1, ""))
+    monkeypatch.setattr(quota, "codex_session_quota", lambda: [])
+    monkeypatch.setattr(quota, "opencode_go_quota", lambda: [])
+
+    def too_many_requests(*args, **kwargs):
+        raise urllib.error.HTTPError(args[0].full_url, 429, "Too Many Requests", {}, None)
+
+    monkeypatch.setattr(quota.urllib.request, "urlopen", too_many_requests)
+    monkeypatch.delenv("LUPIN_MODEL_TIERS", raising=False)
+
+    # The CLI prints a provider, never a model, so also check the model that
+    # `route` picked: that is where Opus used to appear.
+    picked = cli.route_mod.route(category, size)
+    assert "opus" not in json.dumps(picked).lower()
+    assert "claude oauth quota unavailable: HTTPError" in caplog.text
+
+    assert cli.main(["route", category, size, "--json"]) == 0
+    assert "opus" not in capsys.readouterr().out.lower()
+
+
 def test_run_creates_herdr_worker_metadata_and_systemd_unit(
     monkeypatch, tmp_path, capsys, make_checkout
 ):
