@@ -2,8 +2,9 @@
 """List owner text on open pull requests that no later `Loop:` comment cites.
 
 Owner text is a comment, review, or inline comment by the owner login whose body
-does not start with `Loop:` or `Round N.` and is not empty. Any review state
-counts, `COMMENTED` too. The head commit time is not used: a sync merge must not
+does not start with `Loop:` or `Round N.` and is not empty. Any submitted review
+state counts, `COMMENTED` too. A pending review (no `submitted_at`) is a draft,
+so the script skips it. The head commit time is not used: a sync merge must not
 hide an ask. An ask is answered when a later `Loop:` comment contains its id.
 
 Usage:
@@ -74,6 +75,11 @@ def paged(gh, path):
         raise SystemExit(2)
 
 
+def login(item):
+    """The author login. GitHub sends `user: null` for a deleted account."""
+    return (item.get("user") or {}).get("login")
+
+
 def own_text(body):
     """Owner text outside quoted lines: a reply that quotes a Loop: comment is still an ask."""
     return "\n".join(line for line in body.splitlines() if not line.lstrip().startswith(">")).strip()
@@ -127,11 +133,14 @@ def main(argv):
         n = pr["number"]
         items = []
         for r in paged(gh, f"repos/{repo}/pulls/{n}/reviews"):
-            items.append(("review", r["id"], r["submitted_at"] or "", r["body"] or "", r["user"]["login"]))
+            # A pending review is a draft that only its author sees. It is not an ask yet.
+            if not r.get("submitted_at"):
+                continue
+            items.append(("review", r["id"], r["submitted_at"], r.get("body") or "", login(r)))
         for c in paged(gh, f"repos/{repo}/issues/{n}/comments"):
-            items.append(("comment", c["id"], c["created_at"], c["body"] or "", c["user"]["login"]))
+            items.append(("comment", c["id"], c["created_at"], c.get("body") or "", login(c)))
         for c in paged(gh, f"repos/{repo}/pulls/{n}/comments"):
-            items.append(("inline", c["id"], c["created_at"], c["body"] or "", c["user"]["login"]))
+            items.append(("inline", c["id"], c["created_at"], c.get("body") or "", login(c)))
         loops = [(t, b) for (_, _, t, b, _) in items if b.startswith("Loop:")]
         for kind, i, t, b, u in sorted(items, key=lambda item: item[2]):
             if u != owner or not b.strip() or is_machine(b):
