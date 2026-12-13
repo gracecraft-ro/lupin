@@ -6190,7 +6190,8 @@ def test_debrief_index_shows_the_period_of_a_periodic_debrief(tmp_path, monkeypa
     handler.do_GET()
 
     body = handler.reply.call_args.args[0].decode()
-    assert "2026-10-02 09:00:00 UTC -6h" in body
+    assert "2026-10-02 09:00:00 UTC" in body
+    assert "six-hour edition" in body
 
 
 def test_debrief_index_empty_state_explains_sources_and_writer(tmp_path, monkeypatch):
@@ -6424,7 +6425,7 @@ def test_debrief_index_lists_a_debrief_published_by_a_worker(tmp_path, monkeypat
     body = handler.reply.call_args.args[0].decode()
     assert "href='/debrief?machine=jesus&amp;repo=widgets&amp;file=20261002-090000.md'" in body
     assert "href='/debrief?machine=ralpha&amp;repo=gadgets&amp;file=20261001-090000.md'" in body
-    assert body.count("no digest") == 1  # Only ralpha's has none.
+    assert body.count("no digest yet") == 1  # Only ralpha's has none.
 
 
 def test_debrief_index_shows_a_local_debrief_once_when_it_is_also_published(tmp_path, monkeypatch, redis_port, flush_redis):
@@ -6438,7 +6439,7 @@ def test_debrief_index_shows_a_local_debrief_once_when_it_is_also_published(tmp_
 
     body = handler.reply.call_args.args[0].decode()
     assert body.count("20261002-090000.md") == 1
-    assert "machine=" not in body and "no digest" not in body
+    assert "machine=" not in body and "no digest yet" not in body
 
 
 def test_debrief_page_for_a_worker_debrief_shows_the_digest_above_the_full_text(tmp_path, monkeypatch, redis_port, flush_redis):
@@ -6452,6 +6453,33 @@ def test_debrief_page_for_a_worker_debrief_shows_the_digest_above_the_full_text(
     body = handler.reply.call_args.args[0].decode()
     assert body.index("Shipped &lt;b&gt;two&lt;/b&gt; fixes.") < body.index("<h1>Full</h1>")
     assert "Written on jesus" in body
+
+
+def test_debrief_article_headline_is_the_digest_headline_and_pictures_render(tmp_path, monkeypatch, redis_port, flush_redis):
+    monkeypatch.setattr(serve, "STATE_DIR", str(tmp_path))
+    monkeypatch.setattr(serve.socket, "gethostname", lambda: "pihome")
+    image_id = "11111111-0000-4000-8000-000000000001"
+    digest_text = f"# Export dialog now keeps its size\n- One line\n![Export dialog](https://github.com/user-attachments/assets/{image_id})\n"
+    _publish_entry(redis_port, "jesus", "widgets", "20261002-090000.md", digest_text=digest_text)
+
+    handler = _get_handler("/debrief?machine=jesus&repo=widgets&file=20261002-090000.md", {"redis_host": "127.0.0.1", "redis_port": redis_port})
+    handler.do_GET()
+
+    body = handler.reply.call_args.args[0].decode()
+    assert "<h2 style='margin-top:0'>Export dialog now keeps its size</h2>" in body
+    assert "debrief without a summary yet" not in body
+    assert f"/image?id={image_id}" in body and body.count("<img ") >= 1
+
+
+def test_debrief_article_headline_falls_back_when_the_digest_has_no_headline(tmp_path, monkeypatch, redis_port, flush_redis):
+    monkeypatch.setattr(serve, "STATE_DIR", str(tmp_path))
+    monkeypatch.setattr(serve.socket, "gethostname", lambda: "pihome")
+    _publish_entry(redis_port, "jesus", "widgets", "20261002-090000.md", digest_text="- Only a line\n")
+
+    handler = _get_handler("/debrief?machine=jesus&repo=widgets&file=20261002-090000.md", {"redis_host": "127.0.0.1", "redis_port": redis_port})
+    handler.do_GET()
+
+    assert "<h2 style='margin-top:0'>widgets debrief</h2>" in handler.reply.call_args.args[0].decode()
 
 
 def test_debrief_page_for_a_worker_debrief_that_is_not_published_is_404(tmp_path, monkeypatch, redis_port, flush_redis):
@@ -6480,16 +6508,16 @@ def test_debrief_index_labels_a_quiet_debrief_as_no_summary_not_as_missing_a_dig
 
     index_body = index.reply.call_args.args[0].decode()
     page_body = page.reply.call_args.args[0].decode()
-    assert "no summary for this period" in index_body and "no digest" not in index_body
+    assert "no changes in this window" in index_body and "no digest yet" not in index_body
     assert "No summary for this period." in page_body
 
 
-def test_debrief_index_feed_shows_digest_lines_and_at_most_three_pictures(tmp_path, monkeypatch, redis_port, flush_redis):
+def test_debrief_front_page_shows_digest_lines_and_at_most_two_pictures(tmp_path, monkeypatch, redis_port, flush_redis):
     monkeypatch.setattr(serve, "STATE_DIR", str(tmp_path))
     monkeypatch.setattr(serve.socket, "gethostname", lambda: "pihome")
     ids = [f"11111111-0000-4000-8000-00000000000{n}" for n in range(1, 5)]
     digest_text = (
-        "## Summary\n"
+        "# A story about widgets\n"
         "- First line <b>bold</b>\n"
         "- Second line\n"
         "- Third line\n"
@@ -6504,11 +6532,11 @@ def test_debrief_index_feed_shows_digest_lines_and_at_most_three_pictures(tmp_pa
     body = handler.reply.call_args.args[0].decode()
     assert "First line &lt;b&gt;bold&lt;/b&gt;" in body and "<b>bold" not in body
     assert "Third line" in body and "Fourth line is not shown" not in body
-    assert body.count("<img ") == 3
-    assert all(f"/image?id={i}" in body for i in ids[:3]) and f"/image?id={ids[3]}" not in body
+    assert body.count("<img ") == 2  # The lead story shows at most PAPER_PICTURES pictures.
+    assert all(f"/image?id={i}" in body for i in ids[:2]) and f"/image?id={ids[2]}" not in body
 
 
-def test_debrief_index_feed_puts_a_quiet_window_on_one_line_with_its_link(tmp_path, monkeypatch, redis_port, flush_redis):
+def test_debrief_front_page_puts_a_quiet_window_on_one_line(tmp_path, monkeypatch, redis_port, flush_redis):
     from lupin import digest as digest_mod
 
     monkeypatch.setattr(serve, "STATE_DIR", str(tmp_path))
@@ -6516,13 +6544,16 @@ def test_debrief_index_feed_puts_a_quiet_window_on_one_line_with_its_link(tmp_pa
     client = redis_lib.Redis(host="127.0.0.1", port=redis_port, decode_responses=True)
     entry = {"machine": "jesus", "repo": "widgets", "name": "20261002-090000-6h.md", "raw": "# Raw\n", "digest": None, "quiet": True}
     client.set(digest_mod._key("jesus", "widgets", "20261002-090000-6h.md"), json.dumps(entry))
+    older = {"machine": "jesus", "repo": "widgets", "name": "20261001-090000-6h.md", "raw": "# Raw\n", "digest": None, "quiet": True}
+    client.set(digest_mod._key("jesus", "widgets", "20261001-090000-6h.md"), json.dumps(older))
 
     handler = _get_handler("/debrief", {"redis_host": "127.0.0.1", "redis_port": redis_port})
     handler.do_GET()
 
     body = handler.reply.call_args.args[0].decode()
-    assert body.count("<li class=quiet>") == 1 and "<h3>" not in body
-    assert "<li class=quiet><a href='/debrief?machine=jesus&amp;repo=widgets&amp;file=20261002-090000-6h.md'>widgets</a>" in body
+    assert "no changes in this window" in body
+    assert "no digest yet" not in body
+    assert "Lead story &middot; widgets &middot; 2026-10-02 09:00:00 UTC -6h" in body  # The lead carries the edition time.
 
 
 def _debrief_index(query):
@@ -6631,6 +6662,8 @@ def test_debrief_index_gives_a_record_without_a_digest_a_reason_and_page_says_no
     client = redis_lib.Redis(host="127.0.0.1", port=redis_port, decode_responses=True)
     entry = {"machine": "jesus", "repo": "widgets", "name": "20261002-090000-6h.md", "raw": "# Raw\n", "digest": None, "record_only": True}
     client.set(digest_mod._key("jesus", "widgets", "20261002-090000-6h.md"), json.dumps(entry))
+    older = {"machine": "jesus", "repo": "widgets", "name": "20261001-090000-6h.md", "raw": "# Raw\n", "digest": None, "record_only": True}
+    client.set(digest_mod._key("jesus", "widgets", "20261001-090000-6h.md"), json.dumps(older))
     conn = {"redis_host": "127.0.0.1", "redis_port": redis_port}
 
     index = _get_handler("/debrief", conn)
@@ -6639,7 +6672,7 @@ def test_debrief_index_gives_a_record_without_a_digest_a_reason_and_page_says_no
     page.do_GET()
 
     index_body = index.reply.call_args.args[0].decode()
-    assert "record only" in index_body and "no digest" not in index_body
+    assert "record only" in index_body and "no digest yet" not in index_body
     assert "This debrief is a record without a digest." in page.reply.call_args.args[0].decode()
 
 

@@ -4058,34 +4058,183 @@ def debrief_items(root: Path, connection: dict) -> list[dict]:
     return sorted(items, key=lambda i: (debrief._newest_first((i["repo"], i["name"])), i["machine"] or ""), reverse=True)
 
 
-FEED_LINES = 3  # Digest lines in one feed entry.
-FEED_PICTURES = 3  # Pictures in one feed entry.
-FEED_CSS = (
-    ".feed{list-style:none;margin:0;padding:0;overflow-wrap:anywhere}"
-    ".feed>li{padding:.8rem 0;border-top:1px solid var(--line2)}"
-    ".feed>li:first-child{border-top:0}"
-    ".feed h3{font:600 1rem var(--sans);margin:0 0 .2rem;overflow-wrap:anywhere}"
-    ".feed p{margin:.3rem 0;overflow-wrap:anywhere}"
-    ".feed ul{padding-left:1.2rem;margin:.3rem 0}"
-    ".feed .pics{display:grid;gap:.5rem;margin-top:.5rem;grid-template-columns:1fr}"
-    "@media (min-width:720px){.feed .pics{grid-template-columns:repeat(auto-fit,minmax(0,1fr))}}"
-    ".feed img{display:block;width:100%;height:auto;border-radius:10px;border:1px solid var(--line)}"
+PAPER_PICTURES = 2  # Pictures in the lead story.
+PAPER_LEAD_BODY = 3  # Paragraphs in the lead story.
+PAPER_CARD_BODY = 2  # Paragraphs in one card story.
+PAPER_CARDS = 6  # Card stories below the lead on the front page.
+PAPER_REFRESH_S = 900  # Reload the paper every 15 minutes; new editions arrive on their own timer.
+PAPER_WINDOW_TEXT = {
+    "6h": "Six-hour edition",
+    "12h": "Morning edition",
+    "24h": "Daily edition",
+    "7d": "Weekly edition",
+    debrief.OWNER_BLOCKED_PERIOD: "Owner-blocked report",
+    debrief.DAY: "Backfill day",
+}
+PAPER_CSS = (
+    ".paper{max-width:1080px;margin:0 auto}"
+    ".mast{text-align:center;padding:1.2rem 0 .9rem;border-bottom:4px double var(--ink)}"
+    ".mast h1{font:700 2.6rem/1.1 var(--mono);letter-spacing:.14em;text-transform:uppercase;margin:0}"
+    ".mast .tag{margin:.45rem 0 0;color:var(--ink2);font-size:.95rem}"
+    ".dateline{display:flex;gap:.4rem 1.2rem;justify-content:center;flex-wrap:wrap;"
+    "padding:.5rem 0;border-bottom:1px solid var(--line);font:400 .72rem var(--mono);"
+    "color:var(--ink3);text-transform:uppercase;letter-spacing:.06em}"
+    ".lead{padding:1.1rem 0;border-bottom:1px solid var(--line)}"
+    ".paper h3{margin:.2rem 0 .5rem;font:600 1.35rem/1.3 var(--sans);overflow-wrap:anywhere}"
+    ".lead h3{font-size:1.9rem}"
+    ".kicker{font:600 .7rem var(--mono);text-transform:uppercase;letter-spacing:.1em;"
+    "color:var(--ok);margin:0 0 .3rem}"
+    ".paper .byline{font:400 .72rem var(--mono);color:var(--ink3);margin:.1rem 0 .6rem}"
+    ".paper p{margin:.45rem 0;overflow-wrap:anywhere}"
+    ".lede{font-size:1.05rem;line-height:1.65}"
+    ".paper .pics{display:grid;gap:.6rem;margin-top:.7rem;grid-template-columns:1fr}"
+    "@media (min-width:720px){.paper .pics{grid-template-columns:repeat(auto-fit,minmax(0,1fr))}}"
+    ".paper img{display:block;width:100%;height:auto;border-radius:10px;border:1px solid var(--line)}"
+    ".story-grid{display:grid;gap:14px;padding:1.1rem 0;"
+    "grid-template-columns:repeat(auto-fill,minmax(300px,1fr))}"
+    ".story{background:var(--surface);border:1px solid var(--line);border-radius:14px;"
+    "padding:.9rem 1rem;overflow-wrap:anywhere}"
+    ".story h3{font-size:1.05rem;margin:.15rem 0 .4rem}"
+    ".story p{font-size:.92rem;color:var(--ink2);margin:.3rem 0}"
+    ".briefs{padding:1rem 0;border-top:1px solid var(--line)}"
+    ".briefs h2{margin:.2rem 0 .5rem}"
+    ".briefs ul{list-style:none;margin:0;padding:0}"
+    ".briefs li{display:flex;gap:.8rem;align-items:baseline;padding:.4rem 0;"
+    "border-top:1px solid var(--line2)}"
+    ".briefs li:first-child{border-top:0}"
+    ".briefs .when{flex:none;width:13.5rem;font:400 .72rem var(--mono);color:var(--ink3)}"
+    ".briefs a{overflow-wrap:anywhere}"
     "nav.row+nav.row{margin-top:.6rem}"
 )
 
 
-def _feed_text(digest_text: str, repo: str) -> str:
-    """The first lines of a digest, as text. Headings and pictures are left out."""
-    lines = [debrief.IMAGE_LINK_RE.sub("", line).strip() for line in digest_text.splitlines()]
-    kept = [line for line in lines if line and not line.startswith("#")][:FEED_LINES]
-    return debrief.render_html("\n".join(kept), repo)
+def _paper_utcnow() -> datetime:
+    return datetime.now(timezone.utc)
 
 
-def _feed_pictures(digest_text: str, repo: str) -> str:
-    """Up to FEED_PICTURES pictures of a digest. Each link goes through the debrief page's image rules."""
-    links = list(debrief.IMAGE_LINK_RE.finditer(digest_text))[:FEED_PICTURES]
-    shown = "".join(debrief._inline(link.group(0), repo) for link in links)
+def _paper_date(now: datetime) -> str:
+    """The paper date in Los Angeles time: `Monday, December 8, 2026`."""
+    return now.astimezone(debrief.CLOCK).strftime("%A, %B %-d, %Y")
+
+
+def _paper_window(name: str) -> str:
+    """`20261002-090000-6h.md` -> `6h`. Empty for a stop file."""
+    return name[16:-3]
+
+
+def _paper_period_label(name: str) -> str:
+    window = _paper_window(name)
+    if not window:
+        return "Loop stop"
+    return PAPER_WINDOW_TEXT.get(window, window)
+
+
+def _paper_title(item: dict) -> str:
+    """The story headline: the digest's first `# ` line, or a plain fallback."""
+    digest = item.get("digest") or ""
+    for line in digest.splitlines():
+        if line.startswith("# "):
+            title = debrief.IMAGE_LINK_RE.sub("", line[2:]).strip()
+            if title:
+                return title
+    if item.get("quiet"):
+        return f"{item['repo']}: no changes in this window"
+    if item.get("record_only"):
+        return f"{item['repo']}: {_paper_period_label(item['name']).lower()}"
+    if item.get("digest"):
+        return f"{item['repo']} debrief"
+    return f"{item['repo']}: debrief without a summary yet"
+
+
+def _paper_paragraphs(item: dict, limit: int) -> list[str]:
+    """Plain paragraphs of a digest, as markdown. The title line is left out."""
+    digest = item.get("digest") or ""
+    out: list[str] = []
+    for line in digest.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#") or debrief.IMAGE_LINK_RE.fullmatch(stripped):
+            continue
+        out.append(debrief.IMAGE_LINK_RE.sub("", stripped))
+        if len(out) >= limit:
+            break
+    return out
+
+
+def _paper_byline(item: dict) -> str:
+    machine = esc(item.get("machine") or socket.gethostname())
+    model = item.get("model")
+    if model:
+        return f"{machine} &middot; summary by {esc(model)} &middot; {_paper_period_label(item['name']).lower()}"
+    return f"{machine} &middot; {_paper_period_label(item['name']).lower()}"
+
+
+def _paper_picture_html(item: dict, count: int) -> str:
+    links = list(debrief.IMAGE_LINK_RE.finditer(item.get("digest") or ""))[:count]
+    shown = "".join(debrief._inline(link.group(0), item["repo"]) for link in links)
     return f"<div class=pics>{shown}</div>" if shown else ""
+
+
+def _paper_query(item: dict) -> str:
+    """The query string that opens this debrief's article page."""
+    query = f"repo={quote(item['repo'], safe='')}&amp;file={quote(item['name'], safe='')}"
+    if item.get("machine"):
+        query = f"machine={quote(item['machine'], safe='')}&amp;{query}"
+    return query
+
+
+def _paper_lead(item: dict) -> str:
+    paragraphs = _paper_paragraphs(item, PAPER_LEAD_BODY + 1)  # One extra says the story has more.
+    shown = paragraphs[:PAPER_LEAD_BODY]
+    story_link = f"<a href='/debrief?{_paper_query(item)}'>"
+    lede = f"<p class=lede>{debrief._inline(shown[0], item['repo'])}</p>" if shown else ""
+    rest = "".join(f"<p>{debrief._inline(text, item['repo'])}</p>" for text in shown[1:])
+    more = ""
+    if len(paragraphs) > PAPER_LEAD_BODY:
+        more = f"<p>{story_link}Read the full story</a>.</p>"
+    return (
+        "<article class=lead>"
+        f"<p class=kicker>Lead story &middot; {esc(item['repo'])} &middot; {esc(_debrief_stamp(item['name']))}</p>"
+        f"<h3>{story_link}{esc(_paper_title(item))}</a></h3>"
+        f"<p class=byline>{_paper_byline(item)}</p>"
+        + lede + rest + more
+        + _paper_picture_html(item, PAPER_PICTURES)
+        + "</article>"
+    )
+
+
+def _paper_card(item: dict) -> str:
+    paragraphs = _paper_paragraphs(item, PAPER_CARD_BODY)
+    body = "".join(f"<p>{debrief._inline(text, item['repo'])}</p>" for text in paragraphs)
+    query = _paper_query(item)
+    return (
+        f"<article class=story><p class=kicker>{esc(_paper_period_label(item['name']))} &middot; {esc(item['repo'])} &middot; {esc(_debrief_stamp(item['name']))}</p>"
+        f"<h3><a href='/debrief?{query}'>{esc(_paper_title(item))}</a></h3>"
+        f"<p class=byline>{_paper_byline(item)}</p>"
+        + body
+        + _paper_picture_html(item, 1)
+        + "</article>"
+    )
+
+
+def _paper_briefs(items: list[dict], skip: int = 0) -> str:
+    rows = []
+    for item in items[skip:]:
+        query = _paper_query(item)
+        if item.get("quiet"):
+            note = "no changes"
+        elif item.get("record_only"):
+            note = "record only"
+        elif not item.get("digest"):
+            note = "no digest yet"
+        else:
+            note = esc(_paper_title(item))
+        rows.append(
+            f"<li><span class=when>{esc(_debrief_stamp(item['name']))}</span>"
+            f"<a href='/debrief?{query}'>{esc(item['repo'])}</a> &mdash; {note}</li>"
+        )
+    if not rows:
+        return ""
+    return f"<section class=briefs><h2>In today's edition</h2><ul>{''.join(rows)}</ul></section>"
 
 
 def _debrief_href(repo: str, window: str) -> str:
@@ -4117,49 +4266,89 @@ def _render_debrief_filters(items: list[dict], repo: str, window: str) -> str:
 def render_debrief_index(items: list[dict], *, repo: str = "", window: str = "") -> bytes:
     if window not in debrief.PERIODS:
         window = ""  # An unknown window shows every entry. The Repos page does the same for its filter.
-
-    def link(item: dict) -> str:
-        query = f"repo={quote(item['repo'], safe='')}&amp;file={quote(item['name'], safe='')}"
-        if item["machine"]:
-            query = f"machine={quote(item['machine'], safe='')}&amp;{query}"
-        return f"/debrief?{query}"
-
-    def entry(item: dict) -> str:
-        heading = (
-            f"<a href='{link(item)}'>{esc(item['repo'])}</a> "
-            f"<span class=dim>{esc(_debrief_stamp(item['name']))}</span>"
-        )
-        machine = esc(item["machine"] or socket.gethostname())
-        if item["quiet"]:
-            return f"<li class=quiet>{heading} <span class=dim>&middot; {machine} &middot; no changes</span></li>"
-        flag = "" if item["digest"] else " &middot; record only" if item["record_only"] else " &middot; no digest"
-        body = ""
-        if item["digest"]:
-            body = _feed_text(item["digest"], item["repo"]) + _feed_pictures(item["digest"], item["repo"])
-        return f"<li><h3>{heading}</h3><p class=dim>{machine}{flag}</p>{body}</li>"
+    now = _paper_utcnow()
 
     if not items:
-        listing = (
+        body = (
             "<div class=dim><p>No debriefs yet.</p>"
             "<p>Debriefs are written to the local <code>debriefs/</code> folder. "
             "The fleet shares their digests here. Run <code>lupin agent</code> "
             "to write periodic debriefs.</p></div>"
         )
-    else:
+    elif repo or window:
+        # One filter is on: show the matching stories, one card per story.
         shown = [
             item for item in items
             if (not repo or item["repo"] == repo)
             and (not window or digest.period_of(item["name"]) == window)
         ]
-        rows = "".join(entry(item) for item in shown)
-        listing = _render_debrief_filters(items, repo, window) + (
-            f"<ul class=feed>{rows}</ul>" if rows else
+        cards = "".join(_paper_card(item) for item in shown)
+        body = _render_debrief_filters(items, repo, window) + (
+            f"<div class=story-grid>{cards}</div>" if cards else
             "<p class=dim>No debriefs match these filters. <a href='/debrief'>Clear filters</a></p>"
         )
+    else:
+        # The front page: a lead story, cards for the next stories, and an index.
+        lead, rest = items[0], items[1:]
+        cards = "".join(_paper_card(item) for item in rest[:PAPER_CARDS])
+        body = _paper_lead(lead) + (
+            f"<div class=story-grid>{cards}</div>" if cards else ""
+        ) + _paper_briefs(rest)
     return page(
         "Debriefs",
-        f"<header><h1>Debriefs</h1></header><div class=card>{listing}</div>",
-        debrief.CSS + FEED_CSS,
+        _paper_masthead(now, repo, window, bool(items)) + f"<div class=paperbody>{body}</div></div>",
+        debrief.CSS + PAPER_CSS,
+        extra_js=(
+            f"setTimeout(function(){{location.reload();}},{PAPER_REFRESH_S * 1000});"
+            if items else ""
+        ),
+        active="debriefs",
+    )
+
+
+def _paper_masthead(now: datetime, repo: str, window: str, has_items: bool) -> str:
+    subtitle = " ".join(filter(None, ("Lupin fleet debriefs", repo, window)))
+    return (
+        "<div class=paper>"
+        f"<header class=mast><h1>The Lupin Ledger</h1>"
+        f"<p class=tag>{esc(subtitle)}</p></header>"
+        f"<div class=dateline><span>{esc(_paper_date(now))}</span>"
+        "<span>Edited by lupin agent</span>"
+        + ("<span>Refreshes every 15 minutes</span>" if has_items else "")
+        + "</div>"
+    )
+
+
+def render_debrief_article(item: dict, markdown: str, entry: dict | None, *, machine: str, remote: bool) -> bytes:
+    """One debrief as an article: the digest story on top, the full record below."""
+    # The item has no digest text. Take it, and the quiet and record-only flags, from the entry.
+    story_item = {**item, **{key: entry.get(key) for key in ("digest", "quiet", "record_only")}} if entry else item
+    title = _paper_title(story_item) if entry else f"Debrief: {item['repo']}"
+    story = ""
+    if entry and entry.get("digest"):
+        story = (
+            f"<div class=debrief>{debrief.render_html(entry['digest'], item['repo'])}</div>"
+            f"<p class=dim>Digest by {esc(str(entry.get('model') or 'a model'))}. "
+            "The full debrief is below.</p><hr>"
+        )
+    elif entry and entry.get("record_only"):
+        story = "<p class=dim>This debrief is a record without a digest.</p>"
+    elif entry and entry.get("quiet"):
+        story = "<p class=dim>No summary for this period.</p>"
+    elif entry and entry.get("error"):
+        story = f"<p class=dim>No digest: {esc(str(entry['error']))}</p>"
+    remote_note = f"<p class=dim>Written on {esc(machine)}. Screenshots stay on that machine.</p>" if remote else ""
+    return page(
+        f"Debrief {item['repo']}",
+        "<header><h1>Debrief</h1><span class=sp></span>"
+        "<a href='/debrief'>front page</a></header>"
+        + f"<p class=kicker>{esc(_paper_period_label(item['name']))} &middot; {esc(item['repo'])}</p>"
+        + f"<h2 style='margin-top:0'>{esc(title)}</h2>"
+        + f"<p class=byline>{_paper_byline(item)}</p>"
+        + f"{remote_note}{story}"
+        + f"<div class=debrief>{render_window_times(debrief.render_html(markdown, item['repo']))}</div>",
+        debrief.CSS + PAPER_CSS,
+        extra_js=DEBRIEF_TZ_JS,
         active="debriefs",
     )
 
@@ -4523,30 +4712,13 @@ class Handler(BaseHTTPRequestHandler):
         if markdown is None:
             self.reply(render_error("no such debrief"), 404)
             return
-        summary = ""
-        if entry and entry.get("digest"):
-            summary = (
-                f"<div class=debrief>{debrief.render_html(entry['digest'], repo)}</div>"
-                f"<p class=dim>Digest by {esc(str(entry.get('model') or 'a model'))}. "
-                "The full debrief is below.</p><hr>"
-            )
-        elif entry and entry.get("record_only"):
-            summary = "<p class=dim>This debrief is a record without a digest.</p>"
-        elif entry and entry.get("quiet"):
-            summary = "<p class=dim>No summary for this period.</p>"
-        elif entry and entry.get("error"):
-            summary = f"<p class=dim>No digest: {esc(str(entry['error']))}</p>"
-        remote_note = f"<p class=dim>Written on {esc(machine)}. Screenshots stay on that machine.</p>" if machine != here else ""
         self.reply(
-            page(
-                f"Debrief {repo}",
-                "<header><h1>Debrief</h1><span class=sp></span>"
-                "<a href='/debrief'>all debriefs</a></header>"
-                f"<div class=card>{remote_note}{summary}"
-                f"<div class=debrief>{render_window_times(debrief.render_html(markdown, repo))}</div></div>",
-                debrief.CSS,
-                extra_js=DEBRIEF_TZ_JS,
-                active="debriefs",
+            render_debrief_article(
+                {"repo": repo, "name": name, "machine": machine if machine != here else None},
+                markdown,
+                entry,
+                machine=machine,
+                remote=machine != here,
             )
         )
 
