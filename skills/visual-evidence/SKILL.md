@@ -65,6 +65,28 @@ $SKILL/scripts/pr-evidence-check.sh --repo OWNER/REPO [PR ...]
 - If you cannot open the surface, say so in your report. Do not claim that it
   works.
 
+### Check that a user can reach it
+
+A control can exist on the page and still be out of sight. A test that finds
+it by id does not show that a user can find it. Before you say that a user
+"can" do a thing, do these steps:
+
+1. Start a new browser session with no saved state.
+2. Use the window size the user uses. If you do not know it, use a desktop
+   size and a phone size.
+3. Get to the control by clicking only what a user can see: visible text,
+   buttons, and labels. Do not load saved state, and do not click by id.
+4. Take a screenshot at each step. Open each screenshot and look at it.
+5. In your report, write the path you took (for example: Tools > Paper panels
+   > DXF) and the window size.
+
+If you did not do these steps, write "not checked in the UI". Do not write
+that the control is there.
+
+In an end-to-end test, check that a control is on the screen before the test
+clicks it. In Playwright, use `toBeInViewport()`. `toBeVisible()` passes for a
+control that is scrolled out of sight.
+
 ## 2. Pick the format
 
 | Change                                                                                                                                     | Evidence                                                                                         |
@@ -136,6 +158,8 @@ $SKILL/scripts/pr-evidence-check.sh --repo OWNER/REPO [PR ...]
 ## 8. Review
 
 - A visual pull request without evidence is not approved.
+- A claim that a user can reach a control needs the path and the window size
+  (section 1). Without them, the claim is a BLOCKING finding.
 - Look at each image closely. Check that it shows the change, that the caption
   is correct, and that the result has no visual bug.
 - For a new screen, check that the gif covers how the screen is reached, how it
