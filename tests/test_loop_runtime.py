@@ -4029,3 +4029,45 @@ def test_monitor_marks_an_unknown_quota_as_interrupted_when_usage_error_ends_fir
     assert metadata["quota_handoff"]["state"] == "interrupted"
     assert "usage ended before the handoff completed" in metadata["quota_handoff"]["reason"]
     assert "- State: interrupted" in saved
+
+
+def test_bmo_retry_prompts_an_idle_agent_after_a_cancelled_request(monkeypatch):
+    pane = {"text": "worked on it\n\n│ cancelled │\n> "}
+    agent = {"agent_status": "idle", "name": "lupin-agent"}
+    prompts: list = []
+    states: list = []
+
+    monkeypatch.setattr(loop_runtime, "_agent_for_workspace", lambda session, wid: agent)
+    monkeypatch.setattr(loop_runtime, "_pane_output", lambda session, workspace: pane["text"])
+    monkeypatch.setattr(loop_runtime, "_read_metadata", lambda repo: {})
+    monkeypatch.setattr(loop_runtime, "_log_event", lambda *a, **k: None)
+    monkeypatch.setattr(
+        loop_runtime, "_set_loop_state",
+        lambda repo, metadata, state, **fields: states.append((state, fields)),
+    )
+    monkeypatch.setattr(
+        loop_runtime, "_herdr", lambda session, *args, **k: prompts.append(args),
+    )
+    workspace = {"id": "w1"}
+    state = {"retries": 0, "reported": False}
+
+    def poll() -> None:
+        loop_runtime._bmo_retry_once("widgets", "s", workspace, state)
+
+    poll()
+    assert prompts == [("agent", "prompt", "lupin-agent", loop_runtime.BMO_RETRY_TEXT)]
+
+    agent["agent_status"] = "working"
+    poll()
+    assert len(prompts) == 1, "a working agent gets no prompt"
+
+    agent["agent_status"] = "idle"
+    pane["text"] = "All done. The build was fine.\n> "
+    poll()
+    assert len(prompts) == 1 and state["retries"] == 0, "an idle agent with no error is left alone"
+
+    pane["text"] = "Request was aborted\n> "
+    for _ in range(loop_runtime.BMO_RETRY_MAX + 3):
+        poll()
+    assert len(prompts) == 1 + loop_runtime.BMO_RETRY_MAX, "retries are bounded"
+    assert [s for s, _ in states] == ["needs_attention"], "the blocker is reported once"
