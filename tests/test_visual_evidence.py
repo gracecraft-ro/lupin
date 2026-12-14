@@ -1765,6 +1765,67 @@ class PrEvidenceCheckTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stdout)
 
 
+FAKE_CURL = """#!BASH
+printf '%s\\n' "$*" >> "$FAKE_GH_DIR/curl-args.txt"
+config=$(cat)
+while [ $# -gt 0 ]; do
+  [ "$1" = -o ] && out=$2
+  shift
+done
+case "$config" in
+  *broken*) printf '404 text/html'; exit 22 ;;
+esac
+echo data > "$out"
+printf '200 image/png'
+"""
+SIGNED = "https://private-user-images.githubusercontent.com/1/{}.png?jwt=secret&amp;x=1"
+
+
+class PrEvidenceFetchTests(unittest.TestCase):
+    def setUp(self):
+        self.folder, self.env = make_fake_gh(self)
+        curl = Path(self.folder, "curl")
+        curl.write_text(FAKE_CURL.replace("#!BASH", "#!" + shutil.which("bash")))
+        curl.chmod(0o755)
+        self.out = Path(self.folder, "out")
+
+    def fetch(self, *names):
+        # The fake gh prints comments.txt, which stands for the body_html output.
+        html = "".join(
+            f'<p><a href="{SIGNED.format(n)}"><img src="{SIGNED.format(n)}" '
+            'data-canonical-src="https://example.com/no.png"></a></p>\n'
+            for n in names
+        )
+        Path(self.folder, "comments.txt").write_text(html)
+        return subprocess.run(
+            ["bash", str(PR_CHECK), "--repo", "owner/repo", "--fetch", str(self.out), "5"],
+            capture_output=True,
+            text=True,
+            env=self.env,
+        )
+
+    def test_each_picture_is_saved_once_and_no_secret_is_shown(self):
+        result = self.fetch("before", "after")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        paths = [str(self.out / "pr5-1.png"), str(self.out / "pr5-2.png")]
+        self.assertEqual(result.stdout.split(), paths)
+        self.assertNotIn("secret", result.stdout + result.stderr)
+        args = Path(self.folder, "curl-args.txt").read_text()
+        self.assertNotIn("test-token", args)
+        self.assertNotIn("secret", args)
+
+    def test_failed_download_fails_loudly(self):
+        result = self.fetch("before", "broken")
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("picture 2 not downloaded (curl exit 22, HTTP 404)", result.stderr)
+        self.assertNotIn("secret", result.stdout + result.stderr)
+
+    def test_no_picture_fails(self):
+        result = self.fetch()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("no picture", result.stderr)
+
+
 REVIEW_LINT = SCRIPTS.parents[1] / "code-review" / "scripts" / "review-lint.sh"
 REVIEW_BODY = (
     "Round 1. LEVEL: size-s. Target: owner/repo PR #5 at abc123\n"

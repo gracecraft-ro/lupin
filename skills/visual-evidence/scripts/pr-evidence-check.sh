@@ -4,6 +4,7 @@
 # Usage:
 #   pr-evidence-check.sh --repo OWNER/REPO [PR ...]
 #   pr-evidence-check.sh --repo OWNER/REPO --visual-glob REGEX [--visual-glob REGEX]...
+#   pr-evidence-check.sh --repo OWNER/REPO --fetch DIR PR [PR ...]
 #
 # With no PR, the script checks every open pull request. A pull request is
 # visual when a changed file matches a visual glob and is not under tests/.
@@ -15,20 +16,25 @@
 # Print one line per pull request: ok, FAIL, or n/a. Exit 0 when no pull
 # request fails. Exit 1 when one fails. Exit 2 on a usage error.
 #
+# --fetch DIR does not check. It downloads each picture and video in the pull
+# request comments to DIR and prints each local path. Exit 1 when a download
+# fails or a pull request has no picture.
+#
 # Token: set GH_TOKEN, or set GH_TOKEN_FILE to a file that holds the token.
 # The script never prints the token.
 set -u
 
 usage() {
-  sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 repo=""
+fetch_dir=""
 min_pictures=2
 user_globs=()
 while [ $# -gt 0 ]; do
   case "$1" in
-    --repo | --visual-glob | --min-pictures)
+    --repo | --visual-glob | --min-pictures | --fetch)
       opt=$1
       if [ $# -lt 2 ] || [ -z "$2" ]; then
         echo "pr-evidence-check.sh: $opt needs a value" >&2
@@ -38,6 +44,7 @@ while [ $# -gt 0 ]; do
       shift 2
       case "$opt" in
         --repo) repo=$val ;;
+        --fetch) fetch_dir=$val ;;
         --visual-glob) user_globs+=("$val") ;;
         --min-pictures) min_pictures=$val ;;
       esac
@@ -181,7 +188,84 @@ strip_urls() {
   sed -E -e "s#https?://[^[:space:]<>()\"']*##g" -e "s#(^|[^A-Za-z0-9./_~-])(github[.]com|user-images[.]githubusercontent[.]com)/[^[:space:]<>()\"']*#\\1#g"
 }
 
+# Download one picture. curl gets no token: the signed link is the permission.
+# The URL goes to curl on stdin, and curl errors are dropped, so it never shows.
+# $1 is the URL, $2 is the path without an extension. Print the saved path.
+fetch_one() {
+  local out type ext
+  out=$(printf 'url = "%s"\n' "$1" | curl -q -sfL --proto '=https' --proto-redir '=https' \
+    --max-time 120 -o "$2.part" -w '%{http_code} %{content_type}' -K - 2>/dev/null) || {
+    local code=$?
+    rm -f "$2.part"
+    echo "curl exit $code, HTTP ${out%% *}"
+    return 1
+  }
+  type=${out#* }
+  case "${type%%;*}" in
+    image/png) ext=png ;;
+    image/jpeg) ext=jpg ;;
+    image/gif) ext=gif ;;
+    image/webp) ext=webp ;;
+    image/svg+xml) ext=svg ;;
+    video/mp4) ext=mp4 ;;
+    video/quicktime) ext=mov ;;
+    video/webm) ext=webm ;;
+    *)
+      rm -f "$2.part"
+      echo "not a picture: ${type:-no content type}"
+      return 1
+      ;;
+  esac
+  mv "$2.part" "$2.$ext" || return 1
+  echo "$2.$ext"
+}
+
+# Print the picture links of the rendered comments on stdin, one for each file.
+# A private repo gives signed private-user-images links.
+picture_links() {
+  grep -oE '[[:space:]](src|href)="https://[^"]+"' |
+    grep -E '="https://(private-user-images\.githubusercontent\.com/|user-images\.githubusercontent\.com/|github\.com/user-attachments/assets/)|src="https://(github\.com|[a-z-]+\.githubusercontent\.com)/' |
+    sed -E 's/^[^"]*"//; s/"$//; s/&amp;/\&/g' |
+    awk '{ key = $0; sub(/[?].*/, "", key) } !seen[key]++'
+}
+
+fetch_pr() {
+  local n=$1 html urls url k=0 result rc=0
+  html=$(gh api --paginate -H "Accept: application/vnd.github.full+json" \
+    "repos/$repo/issues/$n/comments" --jq '.[].body_html') || {
+    echo "error #$n: cannot read the comments" >&2
+    return 1
+  }
+  urls=$(printf '%s\n' "$html" | picture_links)
+  if [ -z "$urls" ]; then
+    echo "error #$n: no picture in the pull request comments" >&2
+    return 1
+  fi
+  while IFS= read -r url; do
+    k=$((k + 1))
+    if result=$(fetch_one "$url" "$fetch_dir/pr$n-$k"); then
+      echo "$result"
+    else
+      echo "error #$n: picture $k not downloaded ($result)" >&2
+      rc=1
+    fi
+  done <<<"$urls"
+  return "$rc"
+}
+
 prs=("$@")
+if [ -n "$fetch_dir" ]; then
+  if [ ${#prs[@]} -eq 0 ]; then
+    echo "pr-evidence-check.sh: --fetch needs a PR number" >&2
+    exit 2
+  fi
+  mkdir -p "$fetch_dir" || exit 2
+  bad=0
+  for n in "${prs[@]}"; do
+    fetch_pr "$n" || bad=1
+  done
+  exit "$bad"
+fi
 if [ ${#prs[@]} -eq 0 ]; then
   list=$(gh pr list --repo "$repo" --state open --limit 200 --json number --jq '.[].number') || exit 2
   mapfile -t prs <<<"$list"

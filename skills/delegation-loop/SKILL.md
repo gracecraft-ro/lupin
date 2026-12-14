@@ -345,10 +345,9 @@ files and known parallel work; provider, effort, and machine suggestion; claim
 or quest ID; machine, absolute worktree path, and branch; the existing test file
 to extend, or a statement that no test is needed; and smoke checks. Do not name a
 new test file. Ask the worker to report test changes in the PR with a line in
-this format: `tests: +A -R`. For a visual change, the brief must tell the worker
-to attach before and after screenshots to the PR, or the new screen if there is
-no before.
-See "Attach screenshots to the PR" in the `ship` skill. Tell implementation
+this format: `tests: +A -R`. For a visual change, the brief tells the worker to
+read and follow the `visual-evidence` skill, to look at each picture before
+posting it, and to run `pr-evidence-check.sh` after the push. Tell implementation
 workers to follow `/ship` and `AGENTS.md`, rule 1 under "Pull requests, review,
 and handoff". Do not repeat the `/ship` implementation checklist.
 

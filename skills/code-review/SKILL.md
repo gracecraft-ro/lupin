@@ -39,6 +39,18 @@ A `FAIL` line is a BLOCKING finding. The change must show its pictures in a
 comment on the PR itself, with a `User impact:` line in the body. Pictures on
 the linked issue do not count.
 
+Then download each picture, and open each one:
+
+```sh
+<checkout>/skills/visual-evidence/scripts/pr-evidence-check.sh \
+  --repo OWNER/REPO --fetch DIR <PR>
+```
+
+A private attachment link answers `404` without a login. That is normal. Do not
+judge it with plain `curl`. In the review, write one line for each picture that
+says what it shows. Do not approve if you did not see each picture. A before and
+after pair with no visible difference is BLOCKING.
+
 ## Check
 
 Check the diff against the issue's acceptance checks, the repo rules, and these
@@ -137,6 +149,7 @@ An `APPROVE` review body must contain:
 - The gate at the head SHA: the command, and its pass and fail counts.
 - The `pr-evidence-check.sh` line for the PR: `ok` or `n/a`. A `FAIL` blocks
   the approval.
+- For a visual PR, one line for each picture that says what it shows.
 
 A blank body is not an approval. The newest formal review decides, so a blank
 `APPROVE` also clears an earlier approval at the head. Do not post one.

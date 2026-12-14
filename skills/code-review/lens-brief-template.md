@@ -43,10 +43,11 @@ Checks, each with the command and its output in the review:
    test: another shape, another unit, a second item, another theme.
 5. `grep -rn` every caller of each changed function and name the callers that
    are affected.
-6. Open every picture. Download it with
-   `T=$(gh auth token); curl -sL -H "Authorization: Bearer $T" -o FILE URL`,
-   then open the file and describe what you see. Run `cmp` on each before and
-   after pair.
+6. Download every picture with
+   `<checkout>/skills/visual-evidence/scripts/pr-evidence-check.sh --repo <OWNER/REPO> --fetch <DIR> <PR>`.
+   Open each file. Write one line for each that says what it shows. If you did
+   not see each picture, do not approve. A before and after pair with no visible
+   difference is BLOCKING.
 7. Intent: does the change solve the issue's real problem? Name what the user
    does next, and check that the change lets them do it.
 8. Impact: name what else the change touches. Read the impact surface in the
@@ -66,6 +67,7 @@ Approval body. An `APPROVE` body must contain:
 - Each author claim from the PR or the issue, with the command or `file:line`
   that checked it.
 - The gate at the head SHA: the command, and its pass and fail counts.
+- For a visual PR, one line for each picture that says what it shows.
 
 A blank body is not an approval. Do not post one. Post with
 `gh api repos/<OWNER/REPO>/pulls/<PR>/reviews -f event=<APPROVE|REQUEST_CHANGES>
