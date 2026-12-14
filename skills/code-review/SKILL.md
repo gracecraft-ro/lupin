@@ -51,6 +51,10 @@ judge it with plain `curl`. In the review, write one line for each picture that
 says what it shows. Do not approve if you did not see each picture. A before and
 after pair with no visible difference is BLOCKING.
 
+OCR (reading the text in a picture) is not looking. If your model cannot take
+image input, do not approve a visual PR. Post your code findings as a `COMMENT`
+review. A reviewer with image input must check the pictures.
+
 ## Check
 
 Check the diff against the issue's acceptance checks, the repo rules, and these

@@ -47,7 +47,10 @@ Checks, each with the command and its output in the review:
    `<checkout>/skills/visual-evidence/scripts/pr-evidence-check.sh --repo <OWNER/REPO> --fetch <DIR> <PR>`.
    Open each file. Write one line for each that says what it shows. If you did
    not see each picture, do not approve. A before and after pair with no visible
-   difference is BLOCKING.
+   difference is BLOCKING. OCR is not looking. If your model cannot take image
+   input, do not approve a visual PR: post your code findings with
+   `event=COMMENT` and say that an image-capable reviewer must check the
+   pictures.
 7. Intent: does the change solve the issue's real problem? Name what the user
    does next, and check that the change lets them do it.
 8. Impact: name what else the change touches. Read the impact surface in the

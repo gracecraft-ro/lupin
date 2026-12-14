@@ -168,6 +168,9 @@ $SKILL/scripts/pr-evidence-check.sh --repo OWNER/REPO --fetch DIR PR
   the picture is broken. Do not judge it with plain `curl`.
 - In the review, write one line for each picture. Say what it shows.
 - Do not approve when you did not see each picture.
+- OCR (reading the text in a picture) is not looking. If your model cannot take
+  image input, do not approve a visual change. Post your code findings as a
+  `COMMENT` review. A reviewer with image input must check the pictures.
 - A before and after pair with no visible difference does not prove a visual
   change. It is a BLOCKING finding.
 - A claim that a user can reach a control needs the path and the window size
