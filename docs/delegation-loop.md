@@ -94,8 +94,10 @@ goes to upstream `main`. In this repo:
    `mergeable`. Merge `origin/main` into the PR branch and resolve the conflicts
    in that merge. Do not rebase. A sync with resolved conflicts needs a new
    review.
-9. PRs come first. In each cycle, dispatch PR work before new issues. A PR in a
-   fix cycle does not delay new work.
+9. Priority order, each cycle: (1) `main` green, (2) review and fix open PRs,
+   (3) new issues, from the current `epic` only. A `P0` issue starts at once.
+   At most 5 loop PRs are open. Pace spend with `lupin quota` before each
+   dispatch. Post a report only for a state change, not a progress tick.
    Check periodically for merged PRs and make sure to PULL so subsequent workers
    are not working with outdated main. 
 

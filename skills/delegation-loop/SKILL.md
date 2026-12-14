@@ -75,18 +75,50 @@ line in the same cycle. The fix posts one `Loop:` comment that cites the owner
 comment id and names the commit that answers it. A reply with no commit does not
 count. Report each open ask in the hourly report.
 
+## Priority order
+
+Each cycle, work in this order. Start a step only when the step before it has
+no work left.
+
+1. Get `main` green. Run the repo gate on `main` as its `AGENTS.md` defines it.
+   If the repo has CI, check its latest run on `main`:
+   `gh run list --repo OWNER/REPO --branch main --limit 1`. If `main` fails,
+   dispatch a fix worker for the failing check.
+2. Review and fix open PRs. Resolve each `CONFLICTING` PR. Dispatch reviews and
+   fixes for the rest. See "Pull requests come first".
+3. Start new issues. Only now, and only from the current epic.
+
+Work on one epic at a time. An epic is an issue with the `epic` label. Finish
+its open issues before you start another epic. The only exception is a `P0`
+issue: start it at once, even outside the current epic.
+
+## Pace spend
+
+Run `lupin quota` at the start of each cycle and before each dispatch. Use the
+newest result. Pick the cheapest worker that the task allows: the lowest tier
+that `lupin route` returns for the task's category and size. Raise a tier only
+after a stall (see "Fix worker models", step 3).
+
+## Report state changes only
+
+Post a report only when a state changes: a PR opens, merges, closes, or gets
+blocked; a head SHA changes; a gate result changes; a claim is taken or
+released; an owner ask arrives or is answered; `main` changes color. Do not post
+progress ticks, such as a test count or a "still running" line. Skip the hourly
+report when it has no state change.
+
 ## Pull requests come first
 
-In each cycle, dispatch PR work before work on a new issue. The owner merges
-every PR into `main`. No loop, worker, or reviewer merges. An approved PR that
-waits for the owner does not block the loop. A sync merges `main` into the PR
-branch to fix a conflict. A sync changes the head SHA (the newest commit on the
-PR branch). A sync with resolved conflicts needs a new review.
+The owner merges every PR into `main`. No loop, worker, or reviewer merges. An
+approved PR that waits for the owner does not block the loop. A sync merges
+`main` into the PR branch to fix a conflict. A sync changes the head SHA (the
+newest commit on the PR branch). A sync with resolved conflicts needs a new
+review.
 
-When 5 or more loop PRs are open, do not open a new PR. Review and fix the open
-PRs first. Keep small new work on a pushed branch until the count is below 5.
-Do not wait for the owner on a choice that you can undo. Make the choice and
-record it in the PR.
+At most 5 loop PRs may be open. When 5 are open, do not open a new PR. Review
+and fix the open PRs first. Keep small new work on a pushed branch until the
+count is below 5. Do not wait for the owner on a choice that you can undo. Make
+the choice and record it in the PR.
 
 When a repo has many open Dependabot PRs, start one subagent to combine them
 into one PR. Give that PR high priority.
