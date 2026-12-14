@@ -43,15 +43,16 @@ def test_strip_images_names_the_machine_that_keeps_the_file():
     assert "(shot: kept on jesus)" in out
 
 
-def test_argv_uses_omp_for_a_provider_model_and_a_bmo_model_and_claude_for_a_bare_name():
-    omp = digest._argv("opencode-go/deepseek-v4.1-flash", "high", "P")
-    bmo = digest._argv("bmo:qwen3.8-flash-next", "low", "P")
-    claude = digest._argv("sonnet", "high", "P")
+def test_argv_names_a_provider_and_never_a_model():
+    omp = digest._argv("opencode-go", "high", "P")
+    bmo = digest._argv("bmo", "low", "P")
+    claude = digest._argv("claude", "high", "P")
 
-    assert omp[:2] == ["omp", "-p"] and omp[omp.index("--model") + 1] == "opencode-go/deepseek-v4.1-flash"
-    assert bmo[:2] == ["omp", "-p"] and bmo[bmo.index("--model") + 1] == "bmo/qwen3.8-flash-next"
+    assert omp[:2] == ["omp", "-p"] and omp[omp.index("--provider") + 1] == "opencode-go"
+    assert bmo[:2] == ["omp", "-p"] and bmo[bmo.index("--provider") + 1] == "bmo"
+    assert claude[:2] == ["claude", "-p"]
+    assert not any("--model" in argv for argv in (omp, bmo, claude))
     assert bmo[bmo.index("--max-time") + 1] == str(int(digest.BMO_TIMEOUT_S))
-    assert claude[:2] == ["claude", "-p"] and claude[claude.index("--model") + 1] == "sonnet"
     assert omp[-1] == bmo[-1] == claude[-1] == "P"
     # No tools: the model only reads text and writes text. PR titles in the prompt are not trusted.
     assert claude[claude.index("--tools") + 1] == ""
@@ -70,16 +71,16 @@ def test_digest_model_order_matches_the_prose_row():
     chain = [(model, effort) for model, effort in digest._error_chain()]
 
     assert [model for model, _effort in chain] == [
-        "bmo:swift-1.5-iq3_xxs",
-        "omlx/Qwen3.8-27B-4bit",
-        "opencode-go/deepseek-v4.1-flash",
-        "haiku",
+        "bmo",
+        "omlx",
+        "opencode-go",
+        "claude",
     ]
     assert chain[0][1] == "low"
 
 
 def _run_returning(monkeypatch, *, stdout="", returncode=0, stderr="", raises=None,
-                   candidates=(("sonnet", "high"),)):
+                   candidates=(("claude", "high"),)):
     monkeypatch.setattr(digest, "_candidates", lambda: list(candidates))
     seen = {}
 
@@ -99,7 +100,7 @@ def test_make_digest_returns_text_with_a_code_fence_removed(monkeypatch):
 
     text, model = digest.make_digest("widgets", "20261010-120000-12h.md", RAW)
 
-    assert (text, model) == ("## Summary\n\nOk.", "sonnet")
+    assert (text, model) == ("## Summary\n\nOk.", "claude")
     assert "widgets" in seen["argv"][-1] and "# Debrief" in seen["argv"][-1]
 
 
@@ -149,9 +150,9 @@ def test_make_digest_raises_digest_error_for_each_model_failure(monkeypatch, kwa
         digest.make_digest("widgets", "20261010-120000-12h.md", RAW)
 
 
-BMO = ("bmo:qwen3.8-flash-next", "low")
-DEEPSEEK = ("opencode-go/deepseek-v4.1-flash", "high")
-SONNET = ("sonnet", "high")
+BMO = ("bmo", "low")
+DEEPSEEK = ("opencode-go", "high")
+SONNET = ("claude", "high")
 
 
 def test_make_digest_tries_bmo_then_deepseek_then_claude(monkeypatch):
@@ -159,7 +160,7 @@ def test_make_digest_tries_bmo_then_deepseek_then_claude(monkeypatch):
     released = []
 
     def run(argv, **kwargs):
-        calls.append(argv[argv.index("--model") + 1])
+        calls.append(argv[argv.index("--provider") + 1] if "--provider" in argv else "claude")
         if argv[0] == "omp" and len(calls) == 1:
             raise FileNotFoundError()  # bmo is asleep or not reachable.
         if argv[0] == "omp":
@@ -173,8 +174,8 @@ def test_make_digest_tries_bmo_then_deepseek_then_claude(monkeypatch):
 
     text, model = digest.make_digest("widgets", "20261010-120000-12h.md", RAW)
 
-    assert (text, model) == ("# Summary\n\nDone.", "sonnet")
-    assert calls == ["bmo/qwen3.8-flash-next", "opencode-go/deepseek-v4.1-flash", "sonnet"]
+    assert (text, model) == ("# Summary\n\nDone.", "claude")
+    assert calls == ["bmo", "opencode-go", "claude"]
     assert released == ["bmo:digest"]
 
 
@@ -184,7 +185,7 @@ def test_make_digest_skips_bmo_when_its_slot_is_full(monkeypatch):
 
     text, model = digest.make_digest("widgets", "20261010-120000-12h.md", RAW)
 
-    assert (text, model) == ("# Summary\n\nDone.", "sonnet")
+    assert (text, model) == ("# Summary\n\nDone.", "claude")
     assert seen["calls"] == ["claude"]
 
 
@@ -233,12 +234,12 @@ def test_pick_model_allows_bmo_and_refuses_a_local_model(monkeypatch):
     with pytest.raises(digest.DigestBlocked):
         digest.pick_model()
 
-    monkeypatch.setattr(digest.route, "route", lambda *a, **k: {"model": "local:x", "effort": "high"})
+    monkeypatch.setattr(digest.route, "route", lambda *a, **k: {"provider": "local", "effort": "high"})
     with pytest.raises(digest.DigestError, match="cannot run"):
         digest.pick_model()
 
-    monkeypatch.setattr(digest.route, "route", lambda *a, **k: {"model": "bmo:qwen3.8-flash-next", "effort": "low"})
-    assert digest.pick_model() == ("bmo:qwen3.8-flash-next", "low")
+    monkeypatch.setattr(digest.route, "route", lambda *a, **k: {"provider": "bmo", "effort": "low"})
+    assert digest.pick_model() == ("bmo", "low")
 
 
 def test_sync_publishes_raw_text_and_digest_once(tmp_path, redis_port, flush_redis):
@@ -376,7 +377,7 @@ def test_one_bad_debrief_does_not_stop_the_older_ones(tmp_path, redis_port, flus
         calls.append(name)
         if name.startswith("20261012"):
             raise RuntimeError("unexpected")
-        return "## Summary\n\nOk.", "sonnet"
+        return "## Summary\n\nOk.", "claude"
 
     digest.sync(tmp_path, _kw(redis_port), machine="jesus", make=make, now=NOW)
 
@@ -440,7 +441,7 @@ def test_publish_debrief_digests_reads_the_agents_redis_settings_and_state_dir(t
     _write(tmp_path, "widgets", "20261010-120000-12h.md")
     monkeypatch.setattr(loop_runtime, "STATE_DIR", tmp_path)
     monkeypatch.setattr(debrief, "_redis_connection", lambda: ("127.0.0.1", redis_port, None, None))
-    monkeypatch.setattr(digest, "make_digest", lambda repo, name, raw, **kw: ("## Summary\n\nOk.", "sonnet"))
+    monkeypatch.setattr(digest, "make_digest", lambda repo, name, raw, **kw: ("## Summary\n\nOk.", "claude"))
     monkeypatch.setattr(digest.socket, "gethostname", lambda: "jesus")
     monkeypatch.setattr(digest, "_too_old", lambda name, now: False)  # The file name date is fixed. The clock is not.
 

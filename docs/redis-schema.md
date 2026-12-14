@@ -19,7 +19,6 @@ This is the data model `lupin` uses once the `redis` backend exists
 | `cmd:<id>` | string (JSON), with a TTL | one signed command — see Command queue keys below | nothing today |
 | `cmdres:<id>` | string (JSON), with a TTL | one command's result — see Command queue keys below | nothing today |
 | `cmdlog` | capped stream (`XADD ... MAXLEN ~`) | one entry per enqueue and one per terminal outcome — the audit trail | nothing today |
-| `benchmark-snapshot` | string (JSON), with a TTL | one fleet-wide benchmark/quality score per model ID — see Fleet keys below | nothing today |
 | `model-snapshot` | string (JSON), with a TTL | latest model list and prices from `lupin fetch-models`; a subscription whose fetch failed keeps its last verified list, marked stale (`model_fetch._merge_previous_subscriptions`) | nothing today |
 | `gh-cache:<owner>/<repo>:<cache-key>` | string (JSON: `{"data": ...}`), with a TTL | one read-only `gh` lookup's cached result — see Fleet keys below | each machine's own direct `gh` call for the same lookup |
 | `gh-lock:<owner>/<repo>:<cache-key>` | string (holder ID), with a TTL | the lock for one `gh-cache` key: the caller that holds it fetches — see Fleet keys below | nothing today |
@@ -243,77 +242,6 @@ return n
 
 No ACL change needed — `GET`, `SET`, and `EVAL` are already on the list.
 
-### `benchmark-snapshot`
-
-Written by `lupin fetch-benchmarks` (issue #17's reopen; see
-`benchmark_fetch.py`); read by `lupin fetch-benchmarks` and the Models
-page. One key, fleet-wide — a benchmark score doesn't depend on which
-machine looked it up, unlike `model:<name>`'s per-machine model-fetch
-snapshot, so there is no `benchmark-snapshot:<machine>` variant.
-
-```json
-{
-  "fetched_at": "2026-10-08T04:20:00+00:00",
-  "live": true,
-  "source": "omp -p thinking=xhigh, web search + page reads",
-  "scores": [
-    {"id": "qwen3.7-max", "score": 29, "scale": "Artificial Analysis Intelligence Index, 0-100",
-     "source": "https://artificialanalysis.ai/models/qwen3-7-max", "as_of": "2026-10-08",
-     "fetched_at": "2026-10-08T04:20:00+00:00"},
-    {"id": "omen-alpha", "score": null, "reason": "not found",
-     "fetched_at": "2026-10-08T04:20:00+00:00"}
-  ]
-}
-```
-
-Each score carries its own `fetched_at`. One refresh asks the agent only
-about the models whose entry is missing, unscored, or older than 20 hours,
-and merges the answer over the cached entries, so a model's score keeps
-yesterday's stamp while today's run refreshes the rest. A fetch that fails
-entirely leaves the cached scores in place — `live: false` describes this
-run, it does not replace the cache. `stale_reason` also appears on an
-otherwise-live snapshot when some shards failed; the merged `scores` list
-is then the answer for the models that did refresh.
-
-Each score can also include an optional `note` object with `text` and a
-public `source` URL. The Models page shows these source-backed remarks in
-its Notes column. A note is omitted when the agent finds no useful
-evidence. Older snapshots may not have notes. The agent receives a
-zero-price model list only when both prices are zero in a live
-`fetch-models` snapshot.
-
-TTL is retention only (7 days, `benchmark_fetch.REDIS_KEY_TTL`) —
-freshness is decided per entry by comparing its `fetched_at` to a 20-hour
-window (`benchmark_fetch.CACHE_FRESH_SECONDS`), not by the key expiring;
-the same "stored timestamp, not Redis TTL" convention as `machine:<name>`'s
-offline detection above.
-
-The lookup worker is picked at run time, not named in the code. It
-comes from the newest model snapshot: the opencode-go models whose
-input price and output price are both zero, sorted by id, up to four of
-them. Each one is tried in turn and the first that answers does the
-work, so a model that was replaced overnight does not sink the fetch.
-When the snapshot has no zero-price model, the cheapest priced model is
-used instead and one line says so. When there is no snapshot at all,
-the run stops with one line that says to run `lupin fetch-models`.
-The call is `omp -p` with `--thinking xhigh` and two tools, `read` and
-`web_search`: `read` fetches each model's own `artificialanalysis.ai`
-page, which states the Intelligence Index in plain text and costs no
-search quota, and `web_search` is the fallback for a model the site does
-not list. The list is sharded 6 models per call, up to 2 calls at a time
-(`benchmark_fetch.SHARD_SIZE`, `MAX_PARALLEL_SHARDS`); a wider fan-out
-measured 2026-10-08 exhausted the free search providers and every shard
-returned `score: null`. A null never overwrites a verified score. See
-`benchmark_fetch.py`'s docstring for the measurements.
-
-Only one machine fetches at a time: `lupin fetch-benchmarks` wraps the
-actual dispatch in `slot:benchmark-fetch` (max 1 holder, no renewal — the
-lease TTL is computed from the work this run will do,
-`benchmark_fetch._lock_ttl`, so it already covers every round of the
-fan-out; a crashed holder's lease expires on its own).
-A machine that finds the slot already held just reads whatever is in
-`benchmark-snapshot` right now instead of waiting.
-
 ### `gh-cache:<owner>/<repo>:<cache-key>`
 
 Backs `place`/`quest`/`roadmap`'s read-only `gh` lookups (issue #35):
@@ -436,7 +364,7 @@ never writes for it, and can never clobber a good reading from elsewhere.
 TTL on the key is retention only (24 hours) — freshness is judged per
 provider, by comparing that provider's own `fetched_at` to 5 minutes
 (`quota_cache.CACHE_TTL`), the same "stored timestamp, not Redis TTL"
-convention `benchmark-snapshot`/`machine:<name>` already use. A provider
+convention `machine:<name>` already use. A provider
 entry older than that is still shown (better than nothing) but is no
 longer trusted to trigger a skip — the next `lupin quota` run on a
 credentialed machine republishes it.
@@ -444,7 +372,7 @@ credentialed machine republishes it.
 Guarded by `slot:quota-fetch/<provider>` (max 1 holder, non-blocking, no
 wait) — only stops two `lupin` processes on the *same* machine from
 publishing the same provider at once, same narrow job the `gh-lock`/
-`benchmark-fetch` locks do.
+other fetch locks do.
 
 ### `usage-snapshot:<machine>`
 
@@ -478,10 +406,9 @@ A standard model call writes a short story with a title, a few themes and up to
 attachment that the debrief itself holds. The page shows it through `/image`.
 The model gets no tools and no MCP servers, because the text can hold PR titles
 that other people wrote. The digest code picks the model from the `prose` row.
-`lupin route prose size-s` shows only the provider. The digest
-tries bmo first, then `opencode-go/deepseek-v4.1-flash`, then Claude (`Haiku`).
-It reserves the fleet `bmo` slot and waits up to 300 s, because bmo can sleep.
-Between bmo and DeepSeek, it tries the Mac (`omlx/`) if `/health` returns 200
+`lupin route prose size-s` shows only the provider. tries the providers of that row in order and names no model. It reserves the
+fleet `bmo` slot and waits up to 300 s, because bmo can sleep. It uses the Mac
+(`omlx`) only if `/health` returns 200
 and the `omlx` slot is free. It does not wait.
 A failed model moves to the next one. A quota or rate-limit error does not use
 a try.
@@ -846,8 +773,6 @@ numbers.
 | Machine heartbeat | 30s | 120s |
 | Command record (`cmd:<id>`) | n/a — not renewed | 1 hour (retention only, see below) |
 | Command result (`cmdres:<id>`) | n/a — not renewed | 1 hour |
-| `slot:benchmark-fetch` lease | n/a — not renewed | `benchmark_fetch._lock_ttl()`: shard rounds × `SHARD_TIMEOUT` + 60s headroom (~8 min for a 54-model day) |
-| `benchmark-snapshot` | n/a — not renewed | 7 days (retention only, see below) |
 | `model-snapshot` | n/a — not renewed | 7 days (retention only) |
 | GitHub data cache (`gh-cache:...`) | n/a — not renewed | 5 min |
 | GitHub fetch lock (`gh-lock:<owner>/<repo>:<cache-key>`) | n/a — held only for one fetch | 2 min |
@@ -895,7 +820,6 @@ Connect timeout 2s, 1 retry, then:
 | Ledger | `lupin` always writes the local file too. The Redis copy misses the entry — v1 has no replay. |
 | Host-scope slot | No change — these never use Redis. |
 | Command queue | `lupin cmd send`/`lupin agent` exit 3. No local fallback, same as claims — a command only means anything if the target machine can see it. |
-| Benchmark snapshot | `lupin fetch-benchmarks` reports `live: false` with a `stale_reason` (exit 0, same convention as `model_fetch.py`'s own failure cases — see `cli.py`'s exit-code table, "any other error" doesn't fit this, it's a data-availability fact, not a usage error). No local fallback — a fleet-shared cache has nothing meaningful to fall back to on one machine, and a failed run leaves the last cached scores on the key untouched rather than erasing them. |
 | GitHub data cache | The pinned machine calls `gh` directly anyway (it just can't publish for other machines). Every other machine reports "no data yet" instead of calling `gh` itself — no direct-call fallback here, unlike the resources above. |
 | Quota snapshot | A machine with real provider credentials still returns its own live reading (it just can't publish for other machines). A machine with no credentials for a provider has nothing to fall back to and reports "no data cached yet" for it. |
 

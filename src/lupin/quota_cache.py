@@ -7,7 +7,7 @@ publish step so `lupin serve` (pinned to a machine with no credentials,
 see issue #35) and `lupin quota` on any other machine see the same real
 numbers instead of nothing.
 
-Modeled on `gh_cache.py` (#35) and `benchmark_fetch.py` (#17), adapted:
+Modeled on `gh_cache.py` (#35) and `model_fetch.py` (#17), adapted:
 
 - **5-minute cadence, not daily.** `CACHE_TTL` below.
 - **No fixed canonical hostname.** `gh_cache.py` pins one named machine
@@ -33,7 +33,7 @@ Modeled on `gh_cache.py` (#35) and `benchmark_fetch.py` (#17), adapted:
 The lock below (`quota-fetch/<provider>`) only stops two `lupin`
 processes on the *same* real-data machine from publishing the same
 provider at once -- same narrow job `gh_cache.py`'s and
-`benchmark_fetch.py`'s own locks do.
+`model_fetch.py`'s own locks do.
 """
 
 from __future__ import annotations
@@ -65,11 +65,11 @@ OLD_REDIS_KEY = f"{slots_redis.PREFIX}quota-snapshot"
 # How long a provider's entry is trusted before another refresh is worth
 # attempting -- the issue's "5-minute refresh cadence". Retention
 # (REDIS_KEY_TTL) is separate and far longer, same split
-# `benchmark_fetch.py` uses between CACHE_FRESH_SECONDS and REDIS_KEY_TTL.
+# `model_fetch.py` uses between CACHE_FRESH_SECONDS and REDIS_KEY_TTL.
 CACHE_TTL = 300
 REDIS_KEY_TTL = 24 * 60 * 60
 
-# Non-blocking, like benchmark_fetch.py's lock: a local quota_usage() call
+# Non-blocking, like model_fetch.py's lock: a local quota_usage() call
 # is a handful of cheap subprocess/HTTP reads, not worth another machine
 # waiting on. If the lock is busy, skip publishing and leave the existing
 # cached entry (possibly still fresh) alone.
@@ -227,7 +227,7 @@ def read_snapshot(**connection) -> dict:
     """Best-effort, passive read -- no lock, no local provider call, never
     writes anything. `{}` if nothing is cached yet, the cached value is
     corrupt, or Redis can't be reached right now -- same "degrade, don't
-    crash" contract as `benchmark_fetch.read_snapshot`. This is what
+    crash" contract as `model_fetch.latest_snapshot`. This is what
     `serve.py`'s `/usage` page calls, on every render, so it never hits a
     provider API from the dashboard process. A refused login also gives
     `{}` here; `refresh_snapshot` raises for it.
@@ -256,7 +256,7 @@ def refresh_snapshot(*, force: bool = False, holder: str | None = None, **connec
     reading, same number or not. The actual "don't hammer a provider more
     than every 5 minutes fleet-wide" guarantee comes from *this function*
     only being invoked every 5 minutes -- by `lupin quota` on an external
-    timer, same convention `fetch-models`/`fetch-benchmarks` already use.
+    timer, same convention `fetch-models` already use.
 
     A refused login raises `CoordinatorAuthFailed`. An ACL denial raises
     `NoPermissionError`. The CLI then exits 3.

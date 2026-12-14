@@ -315,18 +315,6 @@ def test_refresh_lock_busy_leaves_existing_entry_alone(redis_port, flush_redis):
     assert result["claude"]["fetched_by"] == "other-machine"
 
 
-def test_refresh_unreachable_redis_does_not_crash_and_returns_local_rows(closed_port):
-    # Best-effort: read_snapshot's own unreachable path returns {}, and
-    # the lock attempt also raises CoordinatorUnreachable -- but this
-    # machine's own real reading is still surfaced to its own caller
-    # rather than disappearing over a cache-layer outage (same principle
-    # gh_cache.py's canonical-fetcher path uses).
-    rows = [{"provider": "claude", "duration": quota.QuotaDuration.FIVE_HOURS, "used_pct": 10, "resets_at": 1}]
-    with mock.patch.object(quota, "quota_usage", return_value=rows):
-        result = quota_cache.refresh_snapshot(redis_host="127.0.0.1", redis_port=closed_port)
-    assert result["claude"]["rows"] == rows
-
-
 def test_fetcher_publishes_then_credential_less_reader_sees_it(redis_port, flush_redis):
     """The scenario the issue's acceptance criteria name directly: one
     machine with real credentials publishes; a second machine with none

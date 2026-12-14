@@ -146,16 +146,14 @@ title,body,labels > FILE` for the linked issue, or `gh pr view` with the same
 2. Take LEVEL from the latest `Round` review on the PR. If there is none, LEVEL
    is `size-l` for a `size-l` or `size-xl` PR and `size-m` for every other PR.
    Run `lupin route CATEGORY LEVEL --no-bmo --json`. It prints `provider`,
-   `effort`, and `tier`. Pick the entry in `model-tiers.json` at CATEGORY,
-   then `tiers`, then `tier`, whose `provider` and `effort` match. Its `model`
-   is the fix worker's model. The provider is the model prefix: `sonnet`,
-   `opus`, `haiku`, and `fable` are `claude`. This rule covers every provider,
-   including `claude` and `local`.
-   If the command fails, the output has `wait_seconds`, or no entry matches,
-   the fix worker cannot start now. Stop and report it.
-3. Stall rule ("raise the fix worker one model tier"). At LEVEL `size-m`: when
+   `effort`, and `tier`. Start the fix worker on that provider at that effort.
+   Do not choose a model. The tool uses its own configured model.
+   If the command fails or the output has `wait_seconds`, the fix worker cannot
+   start now. Stop and report it.
+3. Stall rule ("change the fix worker's provider"). At LEVEL `size-m`: when
    the same finding or failing check is in 3 verdicts in a row, change LEVEL to
-   `size-l`. At LEVEL `size-l`: when the same finding or failing check is in 3
+   `size-l`, and add `--exclude-provider` for the last fix worker's provider.
+   Both levels use the same tier. At LEVEL `size-l`: when the same finding or failing check is in 3
    verdicts in a row, the PR is blocked on an owner decision. Two `Round`
    reviews with the same round number at the same head SHA count as one verdict.
    Count only verdicts after the first `Round` line that says `size-l`, or all
@@ -531,17 +529,17 @@ required model and LEVEL. Do not start another worker for a PR while one is
 running. A reviewer in a fix cycle is still working.
 
 Use `lupin review-route --category CATEGORY --size SIZE --mode separate` to
-choose a reviewer's provider, effort, and tier. Pick the reviewer's model with
-the same lookup in "Fix worker models", step 2. The reviewer must
+choose a reviewer's provider, effort, and tier. Do not choose
+a model. The reviewer must
 match or exceed the implementation worker's tier. For a fix cycle, use the fix worker's LEVEL or higher. If the required
 LEVEL exceeds the reviewer's, dispatch a reviewer at `size-l`. Review each PR
 that needs two reviewers alone; batch only small, independent PRs. Keep visual
-and 3D reviews to one or two PRs. Prefer one tier higher when quota
-allows, but use frontier models sparingly. A reviewer verdict in the last 30 minutes is a result for the worker
+and 3D reviews to one or two PRs. Do not use frontier models to spend spare
+quota. A reviewer verdict in the last 30 minutes is a result for the worker
 check.
 
 A change to core logic, an export, or a visible screen needs two reviewers, each
-at `size-l` or higher, on different models. Each review names its model. If the
+at `size-l` or higher, on different providers. Each review names its provider. If the
 repo's `AGENTS.md` does not list these surfaces, the reviewer decides and names
 the surface.
 

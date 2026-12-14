@@ -1626,7 +1626,7 @@ def test_start_loop_refuses_omp_run_whose_quota_provider_is_unknown(
 
     assert not started
     assert "--provider" in message and "--model" in message
-    assert "--model openai-codex/gpt-5.6-luna" in message
+    assert "--model openai-codex/MODEL" in message
     assert launches == []
     assert loop_runtime._read_metadata("widgets") is None
     assert not (tmp_path / "state" / "worktrees").exists()

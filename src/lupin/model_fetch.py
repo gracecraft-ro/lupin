@@ -388,7 +388,7 @@ def _merge_previous_subscriptions(fresh: dict, previous: dict | None) -> dict:
     `claude: {live: false, models: []}` over the whole fleet snapshot, so
     the dashboard's All models table lost every Claude row -- the same
     "degrade, don't erase" rule `quota_cache.py` merges per provider and
-    `benchmark_fetch.py` merges per score. A subscription that fetched
+    A subscription that fetched
     fine today is replaced outright; one that failed keeps the previous
     list, its own old `fetched_at`, and a reason saying today's fetch
     could not verify it. It stays `live: False`: the rows shown are the

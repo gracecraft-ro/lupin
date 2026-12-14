@@ -20,7 +20,6 @@ lupin route <category> <size> [--no-bmo] [--primary-effort E] \
   [--exclude-provider PROVIDER ...] [--json]
 lupin classify --issue-json FILE [--diff-stat FILE] [--json]
 lupin fetch-models [--snapshot-file FILE] [--no-write] [--json]
-lupin fetch-benchmarks [--force] [--json]
 lupin quota [--json]
 lupin review-route (--category C --size S | --issue-json FILE) [--mode M] \
   [--exclude-provider PROVIDER ...]
@@ -62,9 +61,8 @@ check the `omlx` slot.
 
 `route` and `classify` print a plain result by default (`provider effort tier`,
 or `category size`). `route`, `review-route`, and `place` suggest a provider,
-an effort, and a tier. They never name a model. The agent that does the work
-finds the one entry in `model-tiers.json` at that category, tier, provider, and
-effort. The file keys each entry this way, and a test checks that no two match.
+an effort, and a tier. They never name a model. The tool that runs the work
+uses its own configured model. 
 A blocked route
 tries the other choices in its tier, then lower tiers. It does not use a higher
 tier to avoid a quota wait. Repeat `--exclude-provider PROVIDER` on `route`, `review-route`, or `place` to skip
@@ -164,8 +162,8 @@ choose among orchestrators, add a profile when you enable the repo. Repeat
 
 ```
 lupin enable my-repo --platform omp \
-  --orchestrator openai/gpt-5 \
-  --orchestrator opencode-go/deepseek-v4.1-flash:xhigh \
+  --orchestrator openai/MODEL \
+  --orchestrator opencode-go/MODEL:xhigh \
   --orchestrator claude
 ```
 
@@ -211,8 +209,8 @@ for the run, and skips profile routing. For OMP, use `--platform omp` with
 `--provider openai-codex|opencode-go`, `--model PROVIDER/MODEL`, or both. Lupin
 refuses an OMP run with neither, and one with a model that has no provider. It
 cannot watch quota for that run. `openai` and `openai/MODEL` still work as
-aliases for `openai-codex` and `openai-codex/MODEL`. Examples: `--model openai-codex/gpt-5.6-luna`, `--model
-opencode-go/deepseek-v4.1-flash:xhigh`. Set auto-compaction for the selected
+aliases for `openai-codex` and `openai-codex/MODEL`. Examples: `--model openai-codex/MODEL`, `--model
+opencode-go/MODEL:xhigh`. Set auto-compaction for the selected
 model in OMP, near 200k tokens. Lupin passes the model to OMP. It does not set
 or check OMP's compaction. These options work with `run` and `once`, and future
 one-off runs keep them. `run --all` applies them to each repo.
@@ -377,38 +375,14 @@ shows debriefs from all workers and links each issue and PR. Redis holds text
 only. Screenshot files stay on their worker. The owner-blocked report does not
 capture screenshots. A GitHub attachment image is shown through the dashboard.
 
-The digest uses these models in order: bmo (`bmo:qwen3.8-flash-next`, tier0 in
-`model-tiers.json`), then the Mac (`omlx/`, only when it is on), then
-`opencode-go/deepseek-v4.1-flash`, then Claude
-(`haiku`). The worker reserves the fleet `bmo` slot and waits up to 300 s. A
+The digest tries the providers of the `prose` row in order. It names no model.
+The worker reserves the fleet `bmo` slot and waits up to 300 s. A
 failed or out-of-quota model moves to the next one. Quota and rate-limit errors
 do not use a try. Other failed model calls count, with 3 tries at most. If every
 model is blocked, the debrief shows with no digest, and Lupin tries again later.
 
-`fetch-benchmarks` gets public benchmark scores. It does not run models. The
-lookup worker comes from the newest model snapshot. It uses the opencode-go
-models with input and output prices both zero, sorted by ID, up to four. Each is
-tried in turn, and the first that answers does the work. With no zero-price
-model, the cheapest priced model is used, and one line says so. With no
-snapshot, the run stops with one line that says to run `lupin fetch-models`. The
-worker runs through `omp -p` with maximum thinking. It reads each model's
-Artificial Analysis page for the Intelligence Index score. It falls back to web
-search for an unlisted model. Models go in calls of 6, up to 2 at a time. Each
-score has its own timestamp. A refresh asks only about models whose score is
-missing, unscored, or older than 20 hours. A failed call loses only its own
-models. A lookup that finds nothing does not erase a verified score. `--force`
-fetches everything now. Model IDs come from the latest `fetch-models` snapshot.
-If it is missing or empty, Lupin uses the active picks in `model-tiers.json`.
-The agent gets zero-price model IDs only when a live snapshot shows zero input
-and output cost.
-
-The Models page shows public scores by task category, for exact model IDs only.
-It never copies a provider-family score to each model. A missing cell means no
-verified score is available. The Notes column shows source-backed public
-observations. The page shows no private test results and runs no private model
-tests. "Perf" is each model's average score as a percent of the best score in
-each benchmark. It averages equally across scored categories. "Value" is Perf
-divided by the mean input and output price.
+The Models page lists the providers in each tier. It also lists the models that
+each subscription reports, with prices.
 
 `quota` reads provider quota on machines with provider access, and publishes it
 to shared Redis. The `/usage` page reads these shared rows. It also reads each
@@ -576,7 +550,7 @@ not add controls that the current code cannot support.
 ## Code layout
 
 - `src/lupin/route.py`, `src/lupin/classify.py`, `src/lupin/model-tiers.json`:
-  from an earlier project. Comments at the top give the source commit.
+  from an earlier project. The tier file names providers, not models. Comments at the top give the source commit.
 - `src/lupin/slots.py`: the `local` slot backend.
 - `src/lupin/slots_redis.py`: `redis` slot backend; `bmo` falls back to `local`.
 - `src/lupin/_lease_runtime.py`: `hold` and lease renewal, for both backends.
@@ -779,7 +753,7 @@ develop`. The start command replaces inherited `LUPIN_REDIS_*` values with
    Send the findings to a fix worker. Then get a new review at the new head.
    Repeat until the PR is ready for production (see "Pull requests, review, and
    handoff"). There is no limit on rounds. If the same finding comes back for 3
-   rounds, give the fix worker a model one tier higher.
+   rounds, give the fix worker a different model in the same tier.
 8. **Work the queue until nothing is left.** Nothing is left when all of these
    are true. No open issue that you may take is unclaimed. Every PR you own is
    ready for production. No PR waits for a review. No research, docs, or triage

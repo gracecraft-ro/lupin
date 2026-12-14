@@ -299,48 +299,34 @@ def is_quiet(raw: str) -> bool:
 
 
 def _error_chain() -> list[tuple[str, str]]:
-    """The digest model order: tier0 entries in order, then tier1's first entry.
-
-    The order is the prose row in `model-tiers.json`. Tier2 is not a digest
-    fallback. A custom tiers file that has no tier0 for prose still
-    gets a chain, from tier1's first entry.
-    """
+    """(provider, effort) order: tier0 entries, then tier1's first entry."""
     row = route._load_tiers()[CATEGORY]["tiers"]
     entries = list(row.get("tier0", [])) + list(row.get("tier1", []))[:1]
-    chain: list[tuple[str, str]] = []
-    for entry in entries:
-        pair = (entry["model"], entry["effort"])
-        if pair not in chain:
-            chain.append(pair)
-    return chain
+    return list(dict.fromkeys((entry["provider"], entry["effort"]) for entry in entries))
 
 
 def pick_model() -> tuple[str, str]:
-    """Return (model, effort) from `lupin route`. Raise `DigestError` if none can run."""
+    """Return (provider, effort) from `lupin route`. Raise `DigestError` if none can run."""
     try:
         choice = route.route(CATEGORY, SIZE)
     except Exception as exc:  # route reads live quota. Any failure there is not fatal.
         raise DigestError(f"route failed: {exc}") from exc
     if "wait_seconds" in choice:
-        raise DigestBlocked("every model for digests is out of quota")
-    model = choice["model"]
-    if model.startswith("local:"):
-        raise DigestError(f"model {model} cannot run a digest here")
-    return model, choice["effort"]
+        raise DigestBlocked("every provider for digests is out of quota")
+    provider = choice["provider"]
+    if provider == "local":
+        raise DigestError(f"provider {provider} cannot run a digest here")
+    return provider, choice["effort"]
 
 
 def _candidates() -> list[tuple[str, str]]:
-    """The models to try, in the order the prose row lists them.
-
-    `route`'s pick is already in that row. A custom tiers file that picks a
-    model outside the row gets that pick first.
-    """
+    """The providers to try, in the order the prose row lists them."""
     pick = pick_model()
     try:
         chain = _error_chain()
     except Exception as exc:
         raise DigestError(f"model tiers: {exc}") from exc
-    if pick[0] not in {model for model, _ in chain}:
+    if pick[0] not in {provider for provider, _ in chain}:
         chain.insert(0, pick)
     return chain
 
@@ -398,9 +384,9 @@ def _omlx_lease(connection: dict) -> str | None:
         return None
 
 
-def _run_digest(model: str, effort: str, prompt: str) -> str:
-    timeout = BMO_TIMEOUT_S if model.startswith("bmo:") else LLM_TIMEOUT_S
-    argv = _argv(model, effort, prompt, timeout)
+def _run_digest(provider: str, effort: str, prompt: str) -> str:
+    timeout = BMO_TIMEOUT_S if provider == "bmo" else LLM_TIMEOUT_S
+    argv = _argv(provider, effort, prompt, timeout)
     try:
         with tempfile.TemporaryDirectory() as cwd:
             proc = subprocess.run(
@@ -431,10 +417,10 @@ def _run_digest(model: str, effort: str, prompt: str) -> str:
 def make_digest(
     repo: str, name: str, raw: str, *, connection: dict | None = None
 ) -> tuple[str, str]:
-    """Return (digest markdown, model). Raise `DigestError` on any failure.
+    """Return (digest markdown, provider). Raise `DigestError` on any failure.
 
-    Tries each model in `_candidates()`: bmo, the Mac (`omlx/`), DeepSeek
-    V4.1 Flash, then Claude. A quota error moves to the next model. Only when no model gave
+    Tries each provider in `_candidates()`. A quota error moves to the next
+    one. Only when none gave
     text is the failure returned. If every failure was a quota error, the
     error is `DigestBlocked`, so `sync` does not count it as a try.
     """
@@ -459,16 +445,16 @@ def make_digest(
     errors: list[str] = []
     attempted = 0
     blocked = 0
-    for model, effort in candidates:
+    for provider, effort in candidates:
         lease = None
-        if model.startswith(("bmo:", "omlx/")):
-            reserve = _bmo_lease if model.startswith("bmo:") else _omlx_lease
+        if provider in ("bmo", "omlx"):
+            reserve = _bmo_lease if provider == "bmo" else _omlx_lease
             lease = reserve(connection or {})
             if lease is None:
                 continue
         attempted += 1
         try:
-            text = _run_digest(model, effort, prompt)
+            text = _run_digest(provider, effort, prompt)
         except DigestBlocked as exc:
             blocked += 1
             errors.append(str(exc))
@@ -489,18 +475,17 @@ def make_digest(
                     )
                 except (slots_redis.CoordinatorUnreachable, redis.exceptions.NoPermissionError) as exc:
                     print(f"lupin digest: slot release: {exc}", file=sys.stderr)
-        return limit_images(text, raw), model
+        return limit_images(text, raw), provider
     message = "; ".join(errors) or "no digest model is available"
     if attempted and blocked == attempted:
         raise DigestBlocked(message)
     raise DigestError(message)
 
 
-def _argv(model: str, effort: str, prompt: str, timeout: float | None = None) -> list[str]:
-    """A `provider/model` or `bmo:` selector runs with `omp`. A bare name is a Claude alias.
+def _argv(provider: str, effort: str, prompt: str, timeout: float | None = None) -> list[str]:
+    """Claude runs with `claude`. Each other provider runs with `omp`.
 
-    The tiers file names bmo as `bmo:MODEL`, because that is also the slot
-    name. `omp` names the same model `bmo/MODEL`.
+    Lupin names no model. Each tool uses its own configured model.
 
     The prompt holds text that other people wrote (PR titles, commit messages). So the
     model gets no tools: no built-in tools, no MCP servers, no extensions, no skills.
@@ -511,18 +496,18 @@ def _argv(model: str, effort: str, prompt: str, timeout: float | None = None) ->
     `claude --tools` takes a list. A flag must follow `--tools ""`, or `claude`
     reads the prompt as a tool name and fails with "Input must be provided".
     """
-    is_bmo = model.startswith("bmo:")
+    is_bmo = provider == "bmo"
     if timeout is None:
         timeout = BMO_TIMEOUT_S if is_bmo else LLM_TIMEOUT_S
-    if is_bmo or "/" in model:
-        selector = "bmo/" + model[4:] if is_bmo else model
+    if provider != "claude":
+        selector = "openai-codex" if provider == "openai" else provider
         return [
-            "omp", "-p", "--model", selector, "--thinking", effort, "--no-tools",
+            "omp", "-p", "--provider", selector, "--thinking", effort, "--no-tools",
             "--no-extensions", "--no-skills", "--no-rules", "--no-session",
             "--max-time", str(int(timeout)), prompt,
         ]
     return [
-        "claude", "-p", "--model", model, "--effort", effort, "--tools", "",
+        "claude", "-p", "--effort", effort, "--tools", "",
         "--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence", prompt,
     ]
 

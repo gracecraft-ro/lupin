@@ -1,16 +1,16 @@
 """Gate a `route()` pick behind the fleet-wide `bmo` Redis slot (issue #37).
 
-`route.route()` only picks a {model, effort} pair; it never touches a lock
+`route.route()` only picks a {provider, effort} pair; it never touches a lock
 (see its own docstring). Nothing in this repo calls `slots_redis.acquire`
-for the `bmo` slot before dispatching to a `bmo:` model today -- two
+for the `bmo` slot before dispatching to a bmo pick today -- two
 callers could both get routed to bmo at once. `gate()` is the one layer
-that does: route first, then, only for a `bmo:` pick, try to reserve the
+that does: route first, then, only for a bmo pick, try to reserve the
 real slot before calling the pick final.
 
-An `omlx/` pick (the Mac) takes the `omlx` slot and never waits. If the slot
+An omlx pick (the Mac) takes the `omlx` slot and never waits. If the slot
 is not free, `gate()` routes again without the Mac.
 
-Every other pick (`sonnet`, `opus`, `local:...`) comes back unchanged. bmo is
+Every other pick (a cloud or `local` provider) comes back unchanged. bmo is
 tried whenever `route()` picks it, regardless of paid-quota surplus (#37
 decision 2).
 
@@ -111,14 +111,14 @@ def gate(
     connection: dict | None = None,
     state_root: str | Path | None = None,
 ) -> dict:
-    """Route `(category, size)`, then gate a `bmo:` pick behind the real
+    """Route `(category, size)`, then gate a bmo pick behind the real
     `bmo` slot. Every `route()` arg other than `holder` passes through
     unchanged -- `route()` itself is not touched by this call.
 
-    Returns `{"pick": {"model": ..., "effort": ...}, "bmo_acquired": bool,
+    Returns `{"pick": {"provider": ..., "effort": ...}, "bmo_acquired": bool,
     "lease": str | None}`. `bmo_acquired` is `False` and `lease` is `None`
-    whenever the pick isn't a `bmo:` model (nothing to gate) or the slot
-    stayed full past the wait. A bmo `pick` is never swapped out. An `omlx/`
+    whenever the pick isn't a bmo pick (nothing to gate) or the slot
+    stayed full past the wait. A bmo `pick` is never swapped out. An omlx
     pick returns its `lease`, or changes to the next pick if the slot is not
     free.
 
@@ -136,7 +136,7 @@ def gate(
         quota_rows=quota_rows,
     )
     conn = connection or {}
-    if pick["model"].startswith("omlx/"):
+    if pick["provider"] == "omlx":
         try:
             lease = slots_redis.acquire(
                 "omlx", holder, max_holders=1, state_root=state_root, **conn
@@ -153,7 +153,7 @@ def gate(
             )
         else:
             return {"pick": pick, "bmo_acquired": False, "lease": lease}
-    if not pick["model"].startswith("bmo:"):
+    if not pick["provider"] == "bmo":
         return {"pick": pick, "bmo_acquired": False, "lease": None}
 
     if inline:

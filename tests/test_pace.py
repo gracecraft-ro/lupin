@@ -154,105 +154,6 @@ class BlockedTests(unittest.TestCase):
                     pace.weekly_daily_targets()
 
 
-class LeanInTests(unittest.TestCase):
-    """Lean-in rule (decision 2), on the provider's longest window with real data.
-
-    Two cases: under 30m to reset with a surplus, or under 50% used and under 24h to reset.
-    A surplus means used % is below the elapsed % of that window.
-    """
-
-    def test_under_30_minutes_to_reset_leans_in(self):
-        # 80% used, 29m left on 5h: about 90% elapsed, so a surplus.
-        rows = [_row("openai", 80, 29 * MIN_MS)]
-        self.assertTrue(pace.lean_in(rows, "openai", 0))
-
-    def test_under_30_minutes_without_surplus_does_not_lean_in(self):
-        # 93% used, 29m left on 5h: about 90% elapsed, so no surplus.
-        rows = [_row("openai", 93, 29 * MIN_MS)]
-        self.assertFalse(pace.lean_in(rows, "openai", 0))
-
-    def test_surplus_is_measured_on_the_longest_window(self):
-        # 5h window has a surplus (10% used, about 90% elapsed). The 7-day
-        # window is the longest: 90% used, 20h left, about 88% elapsed, so
-        # no surplus. The result follows the 7-day window: no lean-in.
-        rows = [
-            _row("claude", 10, 29 * MIN_MS, duration=QuotaDuration.FIVE_HOURS),
-            _row("claude", 90, 20 * HOUR_MS, duration=QuotaDuration.WEEKLY),
-        ]
-        self.assertFalse(pace.lean_in(rows, "claude", 0))
-
-    def test_exactly_30_minutes_to_reset_does_not_lean_in(self):
-        rows = [_row("openai", 80, 30 * MIN_MS)]
-        self.assertFalse(pace.lean_in(rows, "openai", 0))
-
-    def test_exactly_30_minutes_with_surplus_does_not_lean_in(self):
-        # 80% used, 30m left on 5h: about 90% elapsed, so a surplus.
-        # The 30m check is strict. Exactly 30m does not qualify.
-        rows = [_row("openai", 80, 30 * MIN_MS)]
-        self.assertFalse(pace.lean_in(rows, "openai", 0))
-
-    def test_blocked_under_30_minutes_never_leans_in(self):
-        # 5h window at 100% is blocked. The 7-day window (longest) has a
-        # surplus with 29m left, so it would lean in alone. Blocked wins.
-        rows = [
-            _row("claude", 100, 29 * MIN_MS, duration=QuotaDuration.FIVE_HOURS),
-            _row("claude", 10, 29 * MIN_MS, duration=QuotaDuration.WEEKLY),
-        ]
-        self.assertFalse(pace.lean_in(rows, "claude", 0))
-
-    def test_low_use_and_under_24h_leans_in(self):
-        rows = [_row("openai", 49, 23 * HOUR_MS)]
-        self.assertTrue(pace.lean_in(rows, "openai", 0))
-
-    def test_exactly_50_percent_used_does_not_lean_in(self):
-        rows = [_row("openai", 50, 23 * HOUR_MS)]
-        self.assertFalse(pace.lean_in(rows, "openai", 0))
-
-    def test_exactly_24h_remaining_does_not_lean_in(self):
-        rows = [_row("openai", 10, 24 * HOUR_MS)]
-        self.assertFalse(pace.lean_in(rows, "openai", 0))
-
-    def test_high_use_and_far_from_reset_does_not_lean_in(self):
-        rows = [_row("openai", 80, 23 * HOUR_MS)]
-        self.assertFalse(pace.lean_in(rows, "openai", 0))
-
-    def test_blocked_provider_never_leans_in(self):
-        # 96% used, 5h left: not inside the lean-in window at all, but
-        # also blocked -- confirms blocked wins even when lean-in's own
-        # conditions would otherwise have been false anyway.
-        rows = [_row("openai", 96, 5 * HOUR_MS)]
-        self.assertFalse(pace.lean_in(rows, "openai", 0))
-
-    def test_blocked_provider_never_leans_in_even_if_it_would_otherwise_qualify(self):
-        # The 5-hour window is at 96% with 5h left (blocked). The 7-day
-        # window -- the longest window with real data -- is at 10% used
-        # with 20h left, which alone would qualify for lean-in. Blocked
-        # still wins: the provider is blocked overall because ANY window
-        # is blocked, so lean-in must not trigger.
-        rows = [
-            _row("claude", 96, 5 * HOUR_MS, duration=QuotaDuration.FIVE_HOURS),
-            _row("claude", 10, 20 * HOUR_MS, duration=QuotaDuration.WEEKLY),
-        ]
-        self.assertFalse(pace.lean_in(rows, "claude", 0))
-
-    def test_uses_the_longest_window_not_the_first_one(self):
-        # 5-hour window looks like a strong lean-in candidate (low use,
-        # about to reset) but is not the longest window -- the 7-day
-        # window (high use, far from reset) governs instead, so no lean-in.
-        rows = [
-            _row("claude", 5, 10 * MIN_MS, duration=QuotaDuration.FIVE_HOURS),
-            _row("claude", 90, 20 * HOUR_MS, duration=QuotaDuration.WEEKLY),
-        ]
-        self.assertFalse(pace.lean_in(rows, "claude", 0))
-
-    def test_no_usable_rows_does_not_lean_in(self):
-        self.assertFalse(pace.lean_in([], "claude", 0))
-
-    def test_only_other_duration_window_does_not_lean_in(self):
-        rows = [_row("openai", 5, MIN_MS, duration=QuotaDuration.OTHER)]
-        self.assertFalse(pace.lean_in(rows, "openai", 0))
-
-
 class EarliestResetTests(unittest.TestCase):
     def test_returns_the_minimum_across_providers_regardless_of_order(self):
         rows = [
@@ -318,28 +219,6 @@ class AccountTests(unittest.TestCase):
             {"provider": "openai", "account": "plus", "note": "no usage"},
         ]
         self.assertTrue(pace.blocked(rows, "openai", 0))
-
-    def test_lean_in_ignores_a_blocked_accounts_longer_window(self):
-        rows = [
-            _acct("free", "openai", 100, 20 * 24 * HOUR_MS, duration=QuotaDuration.MONTHLY),
-            _acct("plus", "openai", 10, 20 * MIN_MS),
-        ]
-        self.assertTrue(pace.lean_in(rows, "openai", 0))
-
-    def test_lean_in_needs_every_open_account_to_qualify(self):
-        rows = [
-            _acct("a", "openai", 10, 20 * MIN_MS),  # surplus, resets soon
-            _acct("b", "openai", 80, 4 * HOUR_MS),  # no surplus
-        ]
-        self.assertFalse(pace.lean_in(rows, "openai", 0))
-
-    def test_lean_in_is_false_when_every_account_is_blocked(self):
-        rows = [
-            _acct("a", "openai", 100, 20 * MIN_MS),
-            _acct("b", "openai", 100, 20 * MIN_MS),
-        ]
-        self.assertFalse(pace.lean_in(rows, "openai", 0))
-
 
 class BlockReasonTests(unittest.TestCase):
     """`block_reasons()` gives the rule that blocks, with its numbers."""

@@ -21,7 +21,7 @@ Lupin runs coding-agent loops on a group of machines (a fleet). It has 4 jobs:
 | `gh` (GitHub CLI), `git` | `gh`: claims, roadmap, dashboard. `git`: loops, roadmap. | The Nix package adds both to `PATH`. |
 | systemd (Linux) | Loop workers, timers | Not available on macOS. |
 | Herdr | Loop workers | The Lupin package adds it to `PATH`. Set `LUPIN_HERDR_BIN` to use another binary. |
-| `omp` | OMP loops, `fetch-benchmarks`, some quota data | The default adds it to `PATH` from a pinned input. `without-omp` saves about 228 MiB. Install `omp` separately for OMP tasks. |
+| `omp` | OMP loops, some quota data | The default adds it to `PATH` from a pinned input. `without-omp` saves about 228 MiB. Install `omp` separately for OMP tasks. |
 
 ## Install
 
@@ -53,11 +53,12 @@ The route categories are `coding`, `general`, `frontend-ui`, `translation`,
 `prose`, and `cad-spatial`. If `LUPIN_MODEL_TIERS` is not set, Lupin uses the
 bundled `src/lupin/model-tiers.json` file. To use your own model tiers, set it
 to a JSON file. The file must have the category that `route` selects. A category
-has a `tiers` object with one or more of `tier0`, `tier1`, and `tier2`. Each
-tier is a list of `{model, effort}` choices that Lupin tries in order. Effort
+has a `tiers` object with `tier0`, `tier1`, or both. Each
+tier is a list of `{provider, effort}` choices that Lupin tries in order. Lupin
+names no model. The tool that runs the work uses its own configured model. Effort
 must be `low`, `medium`, `high`, or `xhigh`. If a route needs an omitted tier,
 Lupin uses the next higher tier. If no higher tier exists, the route reports an
-error. Optional fields are `source`, `last_verified`, and `note`. Lupin ignores
+error. Lupin ignores
 a top-level key that starts with `_`. The Models page shows the file path.
 
 ```json
@@ -65,7 +66,7 @@ a top-level key that starts with `_`. The Models page shows the file path.
   "coding": {
     "tiers": {
       "tier1": [
-        {"model": "opencode-go/glm-5.3", "effort": "high"}
+        {"provider": "opencode-go", "effort": "high"}
       ]
     }
   }
@@ -154,7 +155,7 @@ Run `lupin --help` for all commands. `lupin <command> --help` shows its options.
 | Job | Commands |
 | --- | --- |
 | Suggest a provider | `route`, `classify`, `review-route`, `place` |
-| Model data | `fetch-models`, `fetch-benchmarks` |
+| Model data | `fetch-models` |
 | Provider quota | `quota` |
 | Slots | `acquire`, `hold`, `release`, `status` |
 | Rank open issues | `roadmap` |
