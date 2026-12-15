@@ -221,8 +221,9 @@ Do these steps on each worker. A worker must run Linux with systemd.
 10. Run `lupin heartbeat` at a fixed interval. A machine record with no
     heartbeat for 120 seconds shows as offline. `docs/redis-schema.md`
     gives an interval of 30 seconds. The host config must supply the timer.
-    Give the unit the password as the systemd credential `redis-password`
-    (`LoadCredential=redis-password:PATH`).
+    Each heartbeat also runs one reconcile pass, which removes the `claimed`
+    label of dead claims. Give the unit the password as the systemd
+    credential `redis-password` (`LoadCredential=redis-password:PATH`).
 11. Run `lupin agent` as a long-running service. It polls the command queue
     and writes the periodic debriefs. The host config must supply the unit.
     Give the unit the credential `redis-password`

@@ -1203,7 +1203,48 @@ def _cmd_heartbeat(args: argparse.Namespace) -> int:
         print(f"cannot reach the {exc}", file=sys.stderr)
         return 3
     print(json.dumps(record))
+    _heartbeat_reconcile(args)
     return 0
+
+
+def _heartbeat_reconcile(args: argparse.Namespace) -> None:
+    """Run one reconcile pass after each heartbeat.
+
+    The fleet slot keeps one machine per pass: when another machine holds
+    it, this machine skips and the next heartbeat tries again. Errors print
+    one line and never change the heartbeat's exit code.
+    """
+    connection = _fleet_connection(args)
+    kwargs = {
+        key: value
+        for key, value in connection.items()
+        if key.startswith("redis_")
+    }
+    try:
+        lease = slots_redis.acquire("reconcile", machines.hostname(), wait=0.0, **kwargs)
+    except slots.SlotFull:
+        return
+    except (_REDIS_REFUSED, slots.CoordinatorUnreachable) as exc:
+        print(f"lupin: heartbeat reconcile skipped: {exc}", file=sys.stderr)
+        return
+    try:
+        lines, warnings = reconcile_mod.reconcile(
+            serve.enabled_repos(),
+            kwargs,
+            label_repos=[r["repo"] for r in serve.code_repos()],
+        )
+    except (_REDIS_REFUSED, reconcile_mod.CoordinatorUnreachable) as exc:
+        print(f"lupin: heartbeat reconcile failed: {exc}", file=sys.stderr)
+        return
+    finally:
+        try:
+            slots_redis.release(lease, **kwargs)
+        except Exception:
+            pass
+    for line in lines:
+        print(line, file=sys.stderr)
+    for warning in warnings:
+        print(f"lupin: {warning}", file=sys.stderr)
 
 
 def _cmd_drain(args: argparse.Namespace) -> int:

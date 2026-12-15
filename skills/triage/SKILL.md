@@ -107,6 +107,9 @@ benchmark category covers both.
   `updatedAt` is not proof: triage comments and label edits move it too.
   Proof is a new comment from the worker, a push to the claim branch, or an
   open pull request that references the issue.
+- `lupin heartbeat` runs a reconcile pass that removes the `claimed` label of
+  dead claims. When the heartbeat timer runs, trust the label. When Redis or
+  the heartbeat is unreachable, the label is a cache and may be stale.
 - During triage, check every open issue that carries the `claimed` label.
   Look for a live branch or open PR behind each one. Remove the `claimed`
   label when no worker activity exists within the last hour. Record the

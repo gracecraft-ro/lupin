@@ -56,12 +56,14 @@ error does not trigger index cleanup. Reconcile can retry the sync.
 `lupin reconcile` adds missing labels for active claims and removes labels when
 Redis has no active claim. It checks indexed targets and all local repository
 checkouts, including disabled ones. GitHub API failures appear as warnings and
-make `lupin reconcile` exit with code 1. Each run is one pass. A scheduler must
-call it. If successful passes run at least once every `T` seconds, cleanup
-takes at most `T` seconds plus one pass after the Redis claim expires. A failed
-pass or one that cannot get the reconcile slot does not count. This repository
-sets no reconcile schedule. Without a scheduler, there is no fixed maximum
-delay.
+make `lupin reconcile` exit with code 1. Each run is one pass.
+
+`lupin heartbeat` runs one reconcile pass after every machine record write,
+under the same fleet-wide reconcile slot. One machine per pass runs it; the
+others skip and retry on their next heartbeat. A failed or skipped pass does
+not change the heartbeat exit code. With heartbeats at a fixed interval, a
+label for a dead claim is removed within one heartbeat interval plus one pass.
+Run `lupin reconcile` by hand when you need a pass without waiting.
 
 ## Acquire and release
 

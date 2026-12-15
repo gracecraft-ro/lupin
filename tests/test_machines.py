@@ -411,6 +411,50 @@ def test_cli_join_heartbeat_drain_undrain_machines_roundtrip(
     assert f"{machines.hostname()}: online" in captured.out
 
 
+def test_cli_heartbeat_runs_one_reconcile_pass(
+    redis_port, flush_redis, tmp_path, capsys, clean_fleet_env
+):
+    config_path = str(tmp_path / "fleet.json")
+    common = ["--config-path", config_path, "--redis-host", "127.0.0.1", "--redis-port", str(redis_port)]
+    repo_inventory = [{"repo": "widgets", "enabled": True, "loopable": True}]
+    with (
+        mock.patch.object(cli.loop_runtime, "local_loops", return_value=[]),
+        mock.patch.object(cli.serve, "local_repo_inventory", return_value=repo_inventory),
+        mock.patch.object(cli.serve, "enabled_repos", return_value=["widgets"]),
+        mock.patch.object(cli.serve, "code_repos", return_value=[{"repo": "widgets"}]),
+        mock.patch.object(cli.reconcile_mod, "reconcile", return_value=(["released #1"], [])) as rec,
+    ):
+        assert cli.main(["join", f"127.0.0.1:{redis_port}", "--config-path", config_path]) == 0
+        capsys.readouterr()
+        assert cli.main(["heartbeat", *common]) == 0
+        captured = capsys.readouterr()
+    assert rec.call_count == 1
+    assert "released #1" in captured.err
+
+
+def test_cli_heartbeat_skips_reconcile_when_slot_is_full(
+    redis_port, flush_redis, tmp_path, capsys, clean_fleet_env
+):
+    config_path = str(tmp_path / "fleet.json")
+    common = ["--config-path", config_path, "--redis-host", "127.0.0.1", "--redis-port", str(redis_port)]
+    repo_inventory = [{"repo": "widgets", "enabled": True, "loopable": True}]
+    with (
+        mock.patch.object(cli.loop_runtime, "local_loops", return_value=[]),
+        mock.patch.object(cli.serve, "local_repo_inventory", return_value=repo_inventory),
+        mock.patch.object(cli.serve, "enabled_repos", return_value=["widgets"]),
+        mock.patch.object(cli.serve, "code_repos", return_value=[{"repo": "widgets"}]),
+        mock.patch.object(
+            cli.slots_redis, "acquire", side_effect=cli.slots.SlotFull("reconcile")
+        ),
+        mock.patch.object(cli.reconcile_mod, "reconcile") as rec,
+    ):
+        assert cli.main(["join", f"127.0.0.1:{redis_port}", "--config-path", config_path]) == 0
+        capsys.readouterr()
+        assert cli.main(["heartbeat", *common]) == 0
+        capsys.readouterr()
+    assert rec.call_count == 0
+
+
 def test_remote_loops_include_unmanaged_agents_from_heartbeats(
     redis_port, flush_redis, tmp_path, monkeypatch, capsys, clean_fleet_env
 ):
