@@ -101,6 +101,21 @@ benchmark category covers both.
 - Use `completely-blocked-on-human` only for a real human-only blocker. Record
   the exact missing action. Work on other issues while it is blocked.
 
+## Claims expire after 1 hour
+
+- A claim is live only while the worker posts activity within the last hour.
+  `updatedAt` is not proof: triage comments and label edits move it too.
+  Proof is a new comment from the worker, a push to the claim branch, or an
+  open pull request that references the issue.
+- During triage, check every open issue that carries the `claimed` label.
+  Look for a live branch or open PR behind each one. Remove the `claimed`
+  label when no worker activity exists within the last hour. Record the
+  removal in your report.
+- A stale claim does not change the issue's merit. Classify the issue as if
+  it were unclaimed.
+- Do not treat a claim as active because the label exists. The label caches
+  worker activity, and it goes stale when a worker dies.
+
 ## Check for duplicate issues
 
 Before you write the `Duplicates` list, check each pair of similar issues.
@@ -174,6 +189,9 @@ does not store the worktree path. After the claim succeeds, the agent that made
 the claim adds the `claimed` label and a comment with the machine, worktree,
 branch, and holder. When the claim ends, remove the label and comment with the
 result.
+Post each claim comment exactly once. If a claim note or result comment
+appears twice on one issue, delete the duplicate. Repeated posts waste the
+thread and mislead the next reader.
 Start each comment with `Loop:`.
 Do not mark an issue as claimed if the Redis claim fails. Lupin has no local
 claim fallback.
