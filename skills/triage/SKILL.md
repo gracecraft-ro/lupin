@@ -33,6 +33,10 @@ during repository setup if it does not exist. If you cannot add it, post the
 claim comment and report that the label is missing. Lupin does not change
 GitHub labels.
 
+## Review open issues created by owner
+
+For any open issues that were clearly written by the owner (hallmarks include lowercase / informal writing style, with potential dictation errors), mark those as high priority by default.
+
 ## Label UI pressure-test work
 
 Use `ui-pressure-test` for an issue whose main goal is a human-like UI
@@ -132,7 +136,8 @@ Triage may make these writes on the issues it reads:
 - **Comments.** Post a comment only to record a decision that a later reader
   needs, for example the reason for a blocker. Start it with `Loop:`.
 
-Please also group / structure issues into epics, mark issues as sub-issues, etc. 
+Please also group / structure issues into epics, mark issues as sub-issues, etc.
+Epics are instrumental in order to plan and coordinate focused periods of work on a given group of related tasks.
 
 You may close an addressed issue during triage. You may revise an issue's title or body.
 Claim labels and claim comments belong to the claim step below.
@@ -144,7 +149,7 @@ native link, so `--dag` and `--stage blocked` show it.
 
 ## Route and reserve the issue
 
-If you are prepared to route and reserve the issue: 
+If you are prepared to route and reserve the issue:
 From the issue's repository checkout, `lupin place 123 --json` classifies the
 issue, suggests a provider, effort, and tier, and ranks available machines. It does
 not claim the issue or start an agent. `lupin quota` displays the shared Redis
