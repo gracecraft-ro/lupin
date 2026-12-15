@@ -34,7 +34,7 @@ from urllib.parse import parse_qs, quote, urlparse, urlsplit
 
 import redis
 
-from . import benchmark_catalog, benchmark_fetch, claim_labels, claims, commands, debrief, digest, loop_runtime, loops, machines, model_fetch, quest, quota_cache, roadmap, slots_redis
+from . import claim_labels, claims, commands, debrief, digest, loop_runtime, loops, machines, model_fetch, quest, quota_cache, roadmap, slots_redis
 from . import ledger
 from . import model_tiers as tiers_config
 from . import usage_cache
@@ -2462,15 +2462,9 @@ def model_tiers() -> list[dict]:
             continue
         rows.append({
             "category": category,
-            "source": entry.get("source", "not recorded"),
-            "last_verified": entry.get("last_verified", "-"),
             "tiers": entry["tiers"],
-            "note": entry.get("note", ""),
         })
     return rows
-
-
-_ALIAS_PREFIX = re.compile(r"^(?:bmo|local):|^(?:opencode-go|openai-codex|openai)/")
 
 
 def load_model_snapshot(connection: dict | None = None) -> dict | None:
@@ -2501,37 +2495,6 @@ def snapshot_models(snapshot: dict | None) -> list[dict]:
     return rows
 
 
-def match_live_model(alias: str, models: list[dict]) -> dict | None:
-    """Match a model-tiers.json alias (short hand names like "sonnet" or
-    "opencode-go/glm-5.3") to a snapshot model (full API IDs like
-    "claude-sonnet-4-5-..."). It is not a 1:1 lookup, so this is a
-    heuristic, not a resolver:
-
-    - A "bmo:" or "local:" prefix is stripped before matching, but those
-      two are never found -- `model_fetch` only covers the claude,
-      opencode-go, and codex subscriptions, not bmo's or a local model
-      server's own catalog. Those aliases always report "no live data".
-    - An "opencode-go/", "openai-codex/" or "openai/" prefix is stripped
-      too, because the snapshot's own `subscription` field already says
-      which service a model id belongs to -- the tier file repeats it in
-      the alias, and the badge would otherwise never match.
-    - What remains is looked up as a case-insensitive substring of a
-      snapshot model's id or display name, first match wins. Good enough
-      to flag "known reachable today" without pretending to be a precise
-      ID resolver -- a short alias like "opus" could in principle match
-      more than one real id (e.g. a future "opus-mini"), but today's
-      catalogs don't have that collision.
-    """
-    bare = _ALIAS_PREFIX.sub("", alias).strip().lower()
-    if not bare:
-        return None
-    for model in models:
-        haystack = f"{model['id']} {model.get('display_name', '')}".lower()
-        if bare in haystack:
-            return model
-    return None
-
-
 def _format_price(price: dict | None) -> str:
     if not price:
         return "no price data"
@@ -2544,41 +2507,15 @@ def _format_price(price: dict | None) -> str:
     return f"{fmt(input_price)} / {fmt(output_price)} per Mtok"
 
 
-def _live_badge(alias: str, models: list[dict] | None) -> str:
-    """A tier pick's live-match note: today's price if `match_live_model`
-    finds one, "no live data" if not, or nothing at all when the caller
-    (e.g. an existing test of the static chain) passed no snapshot."""
-    if models is None:
-        return ""
-    match = match_live_model(alias, models)
-    if not match:
-        return "<span class=dim> &middot; no live data</span>"
-    return f"<span class=dim> &middot; {esc(_format_price(match['price']))}</span>"
-
-
-def render_tier_picks(tiers: dict, models: list[dict] | None = None) -> str:
-    """One row per tier: its ordered fallback chain, or that it has none.
-
-    `models` is the day's snapshot (issue #16), optional for callers that
-    only want the static chain (e.g. existing tests). When given, each
-    pick gets a live-match badge from `match_live_model` -- today's price
-    if matched, "no live data" if not.
-    """
+def render_tier_picks(tiers: dict) -> str:
+    """One row per tier: the providers to try, in order."""
     rows = []
     for tier in MODEL_TIER_ORDER:
-        entries = tiers.get(tier)
-        picks = [
-            pick
-            for pick in (entries if isinstance(entries, list) else [])
-            if isinstance(pick, dict)
-        ]
         chain = "<span class=tier-arrow>&rarr;</span>".join(
             "<span class=tier-pick>"
-            f"<span class=tier-model>{esc(pick.get('model', '-'))}</span>"
-            f"<span class=dim>{esc(pick.get('effort', '-'))}</span>"
-            f"{_live_badge(pick.get('model', ''), models)}"
-            "</span>"
-            for pick in picks
+            f"<span class=tier-model>{esc(pick['provider'])}</span>"
+            f"<span class=dim>{esc(pick['effort'])}</span></span>"
+            for pick in tiers.get(tier, [])
         ) or "<span class='tier-pick dim'>none</span>"
         rows.append(
             f"<div class=tier-row><span class=tier-name>{esc(tier)}</span>"
@@ -2596,285 +2533,24 @@ def _snapshot_age(fetched_at: str | None) -> str:
         return "never pulled"
     return f"<span data-since='{epoch:.0f}'></span>"
 
-def _stale_tier_categories(rows: list[dict]) -> tuple[list[str], list[str]]:
-    today = date.today()
-    cutoff = today - timedelta(days=30)
-    stale = []
-    missing = []
-    for row in rows:
-        if "error" in row:
-            continue
-        category = str(row.get("category") or "unknown")
-        try:
-            verified = date.fromisoformat(row.get("last_verified"))
-        except (TypeError, ValueError):
-            missing.append(category)
-        else:
-            if verified < cutoff:
-                stale.append(category)
-    return stale, missing
-
-
-def _render_tier_verification_warning(rows: list[dict]) -> str:
-    stale, missing = _stale_tier_categories(rows)
-    messages = []
-    if stale:
-        names = ", ".join(esc(name) for name in stale)
-        count = len(stale)
-        noun = "category" if count == 1 else "categories"
-        verb = "has" if count == 1 else "have"
-        messages.append(
-            f"{count} model-tier {noun} {verb} not been verified in over 30 days: {names}."
-        )
-    if missing:
-        names = ", ".join(esc(name) for name in missing)
-        messages.append(f"Verification dates are missing for: {names}.")
-    if not messages:
-        return ""
-    return (
-        "<div class='card model-tier-warning' role='status'>"
-        f"{' '.join(messages)}</div>"
-    )
-
-
-def _render_tier_summary_benchmarks(category: dict | None) -> str:
-    if not category:
-        return "<span class=dim>No verified benchmark data.</span>"
-    benchmarks = category.get("benchmarks") or []
-    if not benchmarks:
-        note = category.get("note") or "No verified benchmark data."
-        return f"<span class=dim>{esc(note)}</span>"
-    rows = []
-    for benchmark in benchmarks:
-        name = esc(benchmark.get("name") or "Benchmark")
-        source = benchmark.get("source")
-        if isinstance(source, str) and source.startswith(("https://", "http://")):
-            name = (
-                f"<a href='{esc(source)}' target='_blank' rel='noopener'>{name}</a>"
-            )
-        rows.append(
-            f"<div>{name}<div class=dim>{esc(benchmark.get('metric') or '')}</div></div>"
-        )
-    return "".join(rows)
-
-
-def _render_tier_summary_scores(scores: list[dict]) -> str:
-    if not scores:
-        return "<span class=dim>No verified score</span>"
-    rows = []
-    for score in scores:
-        title = f"{score['benchmark']} · {score['metric']} · {score['source']}"
-        rows.append(
-            "<div class=tier-summary-score>"
-            f"<span class=mono title='{esc(title)}'>{score['score']:g}</span> "
-            f"<span class=dim>{esc(score['benchmark'])}</span></div>"
-        )
-    return "".join(rows)
-
-
-def _render_tier_summary_cell(
-    tier_row: dict,
-    tier: str,
-    category_id: str,
-    models: list[dict],
-    scores_by_model: dict,
-) -> str:
-    entries = tier_row.get("tiers", {}).get(tier)
-    picks = [
-        pick for pick in (entries if isinstance(entries, list) else [])
-        if isinstance(pick, dict) and pick.get("model")
-    ]
-    if not picks:
-        return "<span class=dim>none</span>"
-
-    pick = picks[0]
-    alias = pick["model"]
-    model = match_live_model(alias, models)
-    if model:
-        model_name = model.get("display_name") or model["id"]
-    else:
-        model_name = alias
-    cell = [
-        f"<div class=tier-summary-name>{esc(model_name)}</div>",
-        f"<div class=dim>effort {esc(pick.get('effort') or '-')}</div>",
-    ]
-    if model and model_name != model["id"]:
-        cell.append(f"<div class=dim><code>{esc(model['id'])}</code></div>")
-    if len(picks) > 1:
-        fallbacks = len(picks) - 1
-        suffix = "s" if fallbacks != 1 else ""
-        cell.append(f"<div class=dim>+{fallbacks} fallback{suffix}</div>")
-    if model:
-        scores = scores_by_model.get(model["id"], {}).get(category_id, [])
-        cell.append(_render_tier_summary_scores(scores))
-    else:
-        cell.append(
-            "<span class=dim>No live model match; no verified score</span>"
-        )
-    return "<div class=tier-summary-pick>" + "".join(cell) + "</div>"
-
-
-def render_tier_comparison(
-    rows: list[dict],
-    categories: list[dict],
-    models: list[dict],
-    scores_by_model: dict,
-) -> str:
-    benchmarks_by_category = {
-        category["id"]: category for category in categories
-    }
-    rendered = []
-    for row in rows:
-        if "error" in row:
-            continue
-        category_id = row["category"]
-        cells = "".join(
-            f"<td class='tier-summary-cell {tier}'>"
-            f"{_render_tier_summary_cell(row, tier, category_id, models, scores_by_model)}"
-            "</td>"
-            for tier in MODEL_TIER_ORDER
-        )
-        rendered.append(
-            "<tr>"
-            f"<th scope=row>{esc(category_id)}</th>"
-            f"<td>{_render_tier_summary_benchmarks(benchmarks_by_category.get(category_id))}</td>"
-            f"{cells}"
-            f"<td>{esc(row.get('source') or 'not recorded')}</td>"
-            f"<td>{esc(row.get('last_verified') or '-')}</td>"
-            "</tr>"
-        )
-    if not rendered:
-        return "<div class='card dim'>No category picks to compare.</div>"
-    headers = "".join(
-        f"<th scope=col>{esc(tier)}</th>" for tier in MODEL_TIER_ORDER
-    )
-    return (
-        "<div class='card scroll'><table class=model-tier-summary>"
-        "<caption class=dim>First pick in each tier. All fallbacks appear in the routing cards below.</caption>"
-        "<thead><tr><th scope=col>Category</th><th scope=col>Benchmark</th>"
-        f"{headers}<th scope=col>Routing source</th><th scope=col>Last verified</th>"
-        f"</tr></thead><tbody>{''.join(rendered)}</tbody></table></div>"
-    )
-
-
-def _format_score(scores: list[dict]) -> str:
-    if not scores:
-        return "<span title='No source-verified score for this model'>—</span>"
-    cells = []
-    for score in scores:
-        title = f"{score['benchmark']} · {score['metric']} · {score['source']}"
-        cells.append(f"<span title='{esc(title)}'>{score['score']:g}</span>")
-    return "<br>".join(cells)
-
-
-def _format_research_note(note: dict | None) -> str:
-    if not isinstance(note, dict):
-        return "—"
-    text = note.get("text")
-    source = note.get("source")
-    if (
-        not isinstance(text, str)
-        or not text.strip()
-        or not isinstance(source, str)
-        or not source.startswith(("https://", "http://"))
-    ):
-        return "—"
-    return (
-        f"{esc(text)}<div class=dim>"
-        f"<a href='{esc(source)}' target='_blank' rel='noopener'>Source</a></div>"
-    )
-
-
-def _format_value(performance: float | None, price: dict | None) -> str:
-    if performance is None or not price:
-        return "—"
-    prices = [value for value in (price.get("input"), price.get("output")) if isinstance(value, (int, float))]
-    blended = sum(prices) / len(prices) if prices else 0
-    return f"{performance / blended:.1f} pts/$" if blended else "—"
-
-
-def render_benchmarks_by_category(categories: list[dict], models: list[dict]) -> str:
-    names = {model["id"]: model.get("display_name") or model["id"] for model in models}
-    rows = []
-    for category in categories:
-        benchmarks = category["benchmarks"]
-        if not benchmarks:
-            note = category.get("note") or "No source-verified model scores."
-            source = category.get("source")
-            source_link = (
-                f" <a href='{esc(source)}' target='_blank' rel='noopener'>Source</a>"
-                if source else ""
-            )
-            rows.append(
-                f"<tr><td>{esc(category['name'])}</td>"
-                f"<td colspan='2' class=dim>{esc(note)}{source_link}</td></tr>"
-            )
-            continue
-        for benchmark in benchmarks:
-            scores = sorted(benchmark["scores"], key=lambda item: item["score"], reverse=True)[:3]
-            leaders = ", ".join(
-                f"{esc(score.get('label') or names.get(score['model'], score['model']))}: {score['score']:g}"
-                for score in scores
-            ) or "No matching models in today's snapshot"
-            source = (
-                f"<a href='{esc(benchmark['source'])}' target='_blank' rel='noopener'>"
-                f"{esc(benchmark['name'])}</a>"
-            )
-            rows.append(
-                f"<tr><td>{esc(category['name'])}</td>"
-                f"<td>{source}<div class=dim>{esc(benchmark['metric'])}</div></td>"
-                f"<td>{leaders}<div class=dim>source checked {esc(str(benchmark.get('retrieved_on') or 'date unknown'))}</div></td></tr>"
-            )
-        if category.get("note"):
-            rows.append(
-                f"<tr><td></td><td colspan='2' class=dim>{esc(category['note'])}</td></tr>"
-            )
-    return (
-        "<div class='card scroll'><table><thead><tr>"
-        "<th>category</th><th>benchmark</th><th>top source scores</th>"
-        f"</tr></thead><tbody>{''.join(rows)}</tbody></table></div>"
-    )
-
-
-def render_snapshot_models_table(
-    models: list[dict],
-    categories: list[dict],
-    by_model: dict,
-    performance: dict,
-    notes_by_model: dict[str, dict] | None = None,
-) -> str:
+def render_snapshot_models_table(models: list[dict]) -> str:
+    """The models that each subscription reports. No name is stored in Lupin."""
     if not models:
         return (
             "<p class=dim>No model snapshot yet. Run <code>lupin fetch-models</code> "
             "or click \"Pull models\" above.</p>"
         )
-    category_heads = "".join(f"<th>{esc(category['name'])}</th>" for category in categories)
-    notes_by_model = notes_by_model or {}
     rows = []
     for model in sorted(models, key=lambda item: (item["subscription"], item["id"])):
-        model_id = model["id"]
-        cells = "".join(
-            f"<td>{_format_score(by_model.get(model_id, {}).get(category['id'], []))}</td>"
-            for category in categories
-        )
-        perf = performance.get(model_id)
-        perf_text = f"{perf:.1f}%" if perf is not None else "—"
-        model_meta = f"<div class=dim>{esc(model['subscription'])}</div>"
+        meta = f"<div class=dim>{esc(model['subscription'])}</div>"
         if model.get("stale_reason"):
-            model_meta += f"<div class=dim>{esc(model['stale_reason'])}</div>"
+            meta += f"<div class=dim>{esc(model['stale_reason'])}</div>"
         rows.append(
-            "<tr>"
-            f"<td>{esc(model.get('display_name') or model_id)}{model_meta}</td>"
-            f"{cells}"
-            f"<td>{esc(_format_price(model.get('price')))}</td>"
-            f"<td>{perf_text}</td>"
-            f"<td>{esc(_format_value(perf, model.get('price')))}</td>"
-            f"<td>{_format_research_note(notes_by_model.get(model_id))}</td>"
-            "</tr>"
+            f"<tr><td>{esc(model.get('display_name') or model['id'])}{meta}</td>"
+            f"<td>{esc(_format_price(model.get('price')))}</td></tr>"
         )
     return (
-        "<div class='card scroll'><table><thead><tr><th>model</th>"
-        f"{category_heads}<th>$ input / output</th><th>perf</th><th>value</th><th>notes</th>"
+        "<div class='card scroll'><table><thead><tr><th>model</th><th>$ input / output</th>"
         f"</tr></thead><tbody>{''.join(rows)}</tbody></table></div>"
     )
 
@@ -2883,20 +2559,6 @@ def render_model_tiers(*, sent: str | None = None, connection: dict | None = Non
     rows = model_tiers()
     snapshot = load_model_snapshot(connection)
     models = snapshot_models(snapshot)
-    benchmark_snapshot = benchmark_fetch.read_snapshot(**(connection or {}))
-    benchmark_categories, scores_by_model, performance = benchmark_catalog.matrix(models, benchmark_snapshot)
-    notes_by_model = benchmark_catalog.notes_by_model(benchmark_snapshot)
-    benchmark_scores = (benchmark_snapshot or {}).get("scores") or []
-    scored_benchmarks = [
-        score for score in benchmark_scores
-        if isinstance(score, dict)
-        and isinstance(score.get("score"), (int, float))
-        and not isinstance(score.get("score"), bool)
-    ]
-    stale_benchmarks = [
-        score for score in scored_benchmarks
-        if not benchmark_fetch._is_fresh(score)
-    ]
     subscriptions = (snapshot or {}).get("subscriptions")
     if not isinstance(subscriptions, dict):
         subscriptions = {}
@@ -2908,18 +2570,6 @@ def render_model_tiers(*, sent: str | None = None, connection: dict | None = Non
         f" <span class=stale>not live: {esc(', '.join(stale_model_sources))}</span>"
         if stale_model_sources else ""
     )
-    benchmark_status = (
-        "<span class=stale>latest refresh unavailable</span>"
-        if benchmark_snapshot and benchmark_snapshot.get("live") is False else ""
-    )
-    if stale_benchmarks:
-        count = len(stale_benchmarks)
-        noun = "score" if count == 1 else "scores"
-        score_freshness = f"<span class=stale>{count} stale source {noun}</span>"
-    elif scored_benchmarks:
-        score_freshness = "<span class=dim>all source scores fresh</span>"
-    else:
-        score_freshness = "<span class=dim>no verified scores</span>"
     body = [
         f'<header><h1>{icon("M7 7h10v10H7zM9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3")}Models</h1></header>',
     ]
@@ -2928,30 +2578,15 @@ def render_model_tiers(*, sent: str | None = None, connection: dict | None = Non
     body.append(
         "<section class='card model-freshness model-status' aria-label='Data freshness'>"
         f"<span class=dim>Model list: {_snapshot_age(snapshot.get('fetched_at') if snapshot else None)}{model_status}</span>"
-        f"<span class=dim>Benchmark scores: {_snapshot_age(benchmark_snapshot.get('fetched_at') if benchmark_snapshot else None)} "
-        f"({len(scored_benchmarks)}/{len(benchmark_scores)} scored)</span>"
-        f"{score_freshness}{benchmark_status}"
         "<span class='model-status-spacer'></span>"
         "<form class='model-status-action' method=post action='/model-tiers/refresh'>"
-        "<button type=submit>Pull models</button></form>"
-        "<form class='model-status-action' method=post action='/model-tiers/refresh-benchmarks'>"
-        "<button type=submit>Pull benchmarks</button></form></section>"
+        "<button type=submit>Pull models</button></form></section>"
     )
-    body.extend([
-        _render_tier_verification_warning(rows),
-        "<h2>Category and tier comparison</h2>",
-        "<p class=dim>First pick in each tier. Scores use exact model IDs and verified sources. "
-        "See every fallback in the routing cards below.</p>",
-        render_tier_comparison(rows, benchmark_categories, models, scores_by_model),
-    ])
     body.extend([
         "<h2>Routing by task category</h2>",
         "<p class=dim>Read from <code>"
-        f"{esc(_model_tiers_source_label())}</code>. Each tier is an ordered fallback "
-        "chain: the first entry is tried first, then the next. A category "
-        "with no entry for a tier escalates to the next tier up. The "
-        "&middot; note after each pick is today's live match (issue #16's "
-        "fetch), when one is found.</p>",
+        f"{esc(_model_tiers_source_label())}</code>. Each tier lists providers to try in "
+        "order. The tool that runs the work picks its own model.</p>",
         "<div class=tier-grid>",
     ])
     for row in rows:
@@ -2962,36 +2597,16 @@ def render_model_tiers(*, sent: str | None = None, connection: dict | None = Non
                 f"<p class=dim>{esc(row['error'])}</p></section>"
             )
             continue
-        note = row["note"]
         body.append(
             "<section class='card tier-card'>"
-            "<div class=tier-heading>"
             f"<h3>{esc(row['category'])}</h3>"
-            f"<span class=dim>verified {esc(row['last_verified'])}</span></div>"
-            f"<div class=dim>{esc(row['source'])}</div>"
-            f"{render_tier_picks(row['tiers'], models)}"
-            + (f"<p class='tier-note dim'>{esc(note)}</p>" if note else "")
-            + "</section>"
+            f"{render_tier_picks(row['tiers'])}"
+            "</section>"
         )
     if not rows:
         body.append("<div class='card dim'>No task categories.</div>")
     body.append("</div>")
-    body.extend([
-        "<h2>Benchmarks by category</h2>",
-        "<p class=dim>Scores link to their sources. We show a score only for an exact model ID; "
-        "provider-family scores do not stand in for model scores. Empty cells mean no verified "
-        "public score is available. We may add our own tests later, one model at a time. "
-        "No private model tests were run for this page.</p>",
-        render_benchmarks_by_category(benchmark_categories, models),
-        "<h2>All models</h2>",
-        "<p class=dim>Perf is each model's average score as a percent of the best result in each "
-        "available benchmark, averaged equally across categories. Value is Perf divided by the "
-        "blended input/output price per million tokens. Rows with no matching score show —. "
-        "Notes show source-backed public observations. Older snapshots may not include them.</p>",
-        render_snapshot_models_table(
-            models, benchmark_categories, scores_by_model, performance, notes_by_model
-        ),
-    ])
+    body.extend(["<h2>All models</h2>", render_snapshot_models_table(models)])
     extra_css = """
 .model-freshness{display:flex;align-items:center;gap:1rem;flex-wrap:wrap}
 .model-tier-warning{background:var(--warnbg);border-color:var(--warnline);box-shadow:none}
@@ -5016,35 +4631,6 @@ class Handler(BaseHTTPRequestHandler):
             sent = f"pull failed: {exc}"
         self.redirect(f"/model-tiers?sent={quote(sent, safe='')}")
 
-    def do_model_tiers_refresh_benchmarks(self, form: dict) -> None:
-        """"Pull benchmarks": force a fresh `benchmark_fetch` dispatch,
-        right now. `force=True` because a human clicking this button has
-        already decided they want a fresh pull -- it still goes through
-        `refresh_snapshot`'s single-fetcher lock (`benchmark_fetch.py`'s
-        docstring), so if another machine is mid-fetch this click just
-        reports whatever is cached instead of starting a second, paying
-        dispatch. `refresh_snapshot` turns most failures (timed out, bad
-        output, Redis unreachable) into a `live: False` result. A refused
-        login or an ACL denial raises instead. Failed pulls are logged, but
-        the page only gets a short status message. The broad except is a
-        last-resort guard.
-        """
-        sent = "Benchmark pull did not complete. Check the server logs for details."
-        try:
-            data = benchmark_fetch.refresh_snapshot(force=True, **self.fleet_connection)
-            if data.get("live"):
-                sent = f"pulled today's benchmark scores ({len(data.get('scores', []))} models)"
-            else:
-                logger.warning(
-                    "benchmark refresh did not complete: %s",
-                    data.get("stale_reason", "unknown reason"),
-                )
-        except (slots_redis.CoordinatorAuthFailed, redis.exceptions.NoPermissionError) as exc:
-            logger.warning("benchmark refresh was denied: %s", exc)
-        except Exception as exc:  # best-effort by design, see docstring above
-            logger.warning("benchmark refresh failed: %s: %s", type(exc).__name__, exc)
-        self.redirect(f"/model-tiers?sent={quote(sent, safe='')}")
-
     def do_loops(self, query: dict) -> None:
         group = "machine" if query.get("group") == "machine" else "repo"
         lines_raw = (query.get("lines") or "60").strip() or "60"
@@ -5614,8 +5200,6 @@ class Handler(BaseHTTPRequestHandler):
                 self.do_repos_schedule(form)
             elif url.path == "/model-tiers/refresh":
                 self.do_model_tiers_refresh(form)
-            elif url.path == "/model-tiers/refresh-benchmarks":
-                self.do_model_tiers_refresh_benchmarks(form)
             else:
                 self.reply(render_error("no such page"), 404)
         except (slots_redis.CoordinatorAuthFailed, redis.exceptions.NoPermissionError) as exc:

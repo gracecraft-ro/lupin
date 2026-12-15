@@ -8,19 +8,19 @@ from lupin import review_dispatch
 
 class DispatchPlanTests(unittest.TestCase):
     def test_bmo_model_takes_the_omp_lock(self):
-        self.assertEqual(review_dispatch.dispatch_plan("bmo:qwen3.8-flash-next"), "omp_lock")
+        self.assertEqual(review_dispatch.dispatch_plan("bmo"), "omp_lock")
 
     def test_local_model_takes_the_omp_lock(self):
         self.assertEqual(
-            review_dispatch.dispatch_plan("local:deepseek-v4-flash-0731"), "omp_lock"
+            review_dispatch.dispatch_plan("local"), "omp_lock"
         )
 
     def test_claude_model_defaults_to_same_unit(self):
-        self.assertEqual(review_dispatch.dispatch_plan("sonnet"), "same_unit")
+        self.assertEqual(review_dispatch.dispatch_plan("claude"), "same_unit")
 
     def test_claude_model_in_separate_mode_takes_the_claude_lock(self):
         self.assertEqual(
-            review_dispatch.dispatch_plan("opus", mode="separate"), "claude_lock"
+            review_dispatch.dispatch_plan("claude", mode="separate"), "claude_lock"
         )
 
     def test_bmo_model_ignores_mode(self):
@@ -28,7 +28,7 @@ class DispatchPlanTests(unittest.TestCase):
         # server, not about where the caller is running -- "separate" must
         # not override it to claude_lock.
         self.assertEqual(
-            review_dispatch.dispatch_plan("bmo:qwen3.8-flash-next", mode="separate"),
+            review_dispatch.dispatch_plan("bmo", mode="separate"),
             "omp_lock",
         )
 
@@ -38,7 +38,7 @@ class DecideTests(unittest.TestCase):
         # No injected tiers dict -- decide() uses the configured model-tier file.
         result = review_dispatch.decide("coding", "size-xs")
         self.assertIn("provider", result)
-        self.assertNotIn("model", result)
+        self.assertNotIn("model_name", result)
         self.assertIn("effort", result)
         self.assertIn("plan", result)
 
@@ -63,7 +63,7 @@ class MainCliTests(unittest.TestCase):
         self.assertEqual(payload["category"], "coding")
         self.assertEqual(payload["size"], "size-m")
         self.assertIn("provider", payload)
-        self.assertNotIn("model", payload)
+        self.assertNotIn("model_name", payload)
         self.assertIn("plan", payload)
 
     def test_cli_excludes_providers_from_review_routing(self):

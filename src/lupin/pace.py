@@ -2,27 +2,23 @@
 
 Quota is shared by the whole fleet -- never a per-machine signal. This
 module takes quota rows (`quota.quota_usage()`'s shape) and a timestamp,
-and answers two questions for one provider at a time: is it blocked, and
-should a task lean in (route up one tier to use a surplus before it
-resets)?
+and answers if a provider is blocked, and when it opens again.
 
 A provider can have more than one account. Rows then have an `account`
 label. `omp` picks the account for each session. So a provider is blocked
 only when every account is blocked. A blocked account never counts for
-lean-in or headroom.
+headroom.
 
 This module has no stored state or Redis access. It reads provider targets from
 `LUPIN_WEEKLY_QUOTA_DAILY_TARGETS`; all other facts come from quota rows and a
 timestamp. `route.py` and `loop_runtime.py` use the same rules for model and
 profile choices.
 
-The short-window rules come from issue #36. The 30-minute surplus rule comes
-from issue #99. Weekly windows with a configured daily target use a linear
+The short-window rules come from issue #36. Weekly windows with a configured daily target use a linear
 target across the window.
 
 At an exact weekly target, Lupin allows use. A value above it is blocked.
-Other reserve and lean-in boundaries stay conservative: `>=` is blocked and
-`<` is required to lean in.
+Reserve boundaries stay conservative: `>=` is blocked.
 """
 
 import json
@@ -34,9 +30,7 @@ from .quota import QuotaDuration
 RESERVE_PCT = 95
 RESERVE_GRACE_MS = 3 * 60 * 60 * 1000  # 3 hours
 CLAUDE_WEEKLY_BLOCK_PCT = 90
-LEAN_IN_SOON_MS = 30 * 60 * 1000  # 30 minutes
-LEAN_IN_LOW_USE_PCT = 50
-LEAN_IN_LOW_USE_WINDOW_MS = 24 * 60 * 60 * 1000  # 24 hours
+
 
 WEEKLY_DAILY_TARGETS_SETTING = "LUPIN_WEEKLY_QUOTA_DAILY_TARGETS"
 DEFAULT_WEEKLY_DAILY_TARGETS = {"claude": CLAUDE_WEEKLY_BLOCK_PCT / 7}
@@ -292,38 +286,6 @@ def _longest_window(account_rows: list[dict]) -> dict | None:
     if not candidates:
         return None
     return max(candidates, key=lambda row: row["duration"].milliseconds)
-
-
-def _account_leans_in(account_rows: list[dict], now_ms: float) -> bool:
-    window = _longest_window(account_rows)
-    if window is None:
-        return False
-    remaining = window["resets_at"] - now_ms
-    duration_ms = window["duration"].milliseconds
-    # Surplus: used_pct is below the percent of the window already elapsed.
-    elapsed_pct = 100 * (duration_ms - remaining) / duration_ms
-    has_surplus = window["used_pct"] < elapsed_pct
-    if remaining < LEAN_IN_SOON_MS and has_surplus:
-        return True
-    return window["used_pct"] < LEAN_IN_LOW_USE_PCT and remaining < LEAN_IN_LOW_USE_WINDOW_MS
-
-
-def lean_in(
-    rows: list[dict],
-    provider: str,
-    now_ms: float,
-    *,
-    weekly_targets: dict[str, float] | None = None,
-) -> bool:
-    """True if every open account of `provider` has earned a one-tier-up lean-in."""
-    targets = _weekly_targets(weekly_targets)
-    open_accounts = [
-        account_rows for account_rows in _accounts(rows, provider, targets)
-        if not _account_blocked(account_rows, now_ms, targets)
-    ]
-    return bool(open_accounts) and all(
-        _account_leans_in(account_rows, now_ms) for account_rows in open_accounts
-    )
 
 
 def _window_available_at(row: dict, weekly_targets: dict[str, float]) -> float:

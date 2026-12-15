@@ -21,7 +21,6 @@ from datetime import datetime
 import redis
 
 from . import agent as agent_mod
-from . import benchmark_fetch
 from . import claims
 from . import claim_labels
 from . import classify as classify_mod
@@ -110,21 +109,9 @@ def _fetch_models_args(parser: argparse.ArgumentParser) -> None:
     _fleet_connection_args(parser)
 
 
-def _fetch_benchmarks_args(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument(
-        "--force", action="store_true",
-        help="skip the freshness cache and pull now, even if a fresh snapshot already exists",
-    )
-    parser.add_argument("--json", action="store_true")
-    # Fleet-shared, not per-machine (issue #17's reopen) -- same connection
-    # resolution as `machines`/`place`, so a machine that already ran
-    # `lupin join` doesn't need to repeat its Redis location here.
-    _fleet_connection_args(parser)
-
-
 def _quota_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--json", action="store_true")
-    # Same fleet-shared connection resolution as `fetch-benchmarks` -- this
+    # Same fleet-shared connection resolution as `machines` -- this
     # command both reads and (if this machine has real credentials for a
     # provider) publishes to the shared quota cache (issue #38).
     _fleet_connection_args(parser)
@@ -667,9 +654,6 @@ def _build_parser() -> argparse.ArgumentParser:
     _fetch_models_args(
         sub.add_parser("fetch-models", help="fetch today's live model list and prices per subscription")
     )
-    _fetch_benchmarks_args(
-        sub.add_parser("fetch-benchmarks", help="fetch (or read the fleet-shared cache of) today's benchmark scores")
-    )
     _quota_args(sub.add_parser("quota", help="show quota per provider -- real data if this machine has credentials, fleet cache otherwise"))
     _acquire_args(sub.add_parser("acquire", help="take a lease on a slot"))
     _hold_args(sub.add_parser("hold", help="acquire (or reuse a lease), run a command, release on exit"))
@@ -781,14 +765,12 @@ def _build_parser() -> argparse.ArgumentParser:
 
 def _cmd_route(args: argparse.Namespace) -> int:
     try:
-        result = route_mod.suggestion(
-            route_mod.route(
-                args.category,
-                args.size,
-                bmo_available=args.bmo_available,
-                primary_effort=args.primary_effort,
-                excluded_providers=args.exclude_provider,
-            )
+        result = route_mod.route(
+            args.category,
+            args.size,
+            bmo_available=args.bmo_available,
+            primary_effort=args.primary_effort,
+            excluded_providers=args.exclude_provider,
         )
     except route_mod.RouteInputError as err:
         print(f"lupin route: {err}", file=sys.stderr)
@@ -834,31 +816,6 @@ def _cmd_fetch_models(args: argparse.Namespace) -> int:
         for name, sub in data["subscriptions"].items():
             tag = "live" if sub.get("live") else "stale/unavailable"
             print(f"{name}: {len(sub['models'])} models ({tag})")
-    return 0
-
-
-def _cmd_fetch_benchmarks(args: argparse.Namespace) -> int:
-    try:
-        data = benchmark_fetch.refresh_snapshot(force=args.force, **_fleet_connection(args))
-    except _REDIS_REFUSED as exc:
-        _print_auth_failed(exc, "the benchmark refresh", fleet=True)
-        return 3
-    if args.json:
-        print(json.dumps(data))
-    else:
-        scores = data.get("scores", [])
-        scored = sum(
-            1 for score in scores
-            if isinstance(score, dict) and score.get("score") is not None
-        )
-        tag = "live" if data.get("live") else f"stale/unavailable ({data.get('stale_reason')})"
-        if data.get("live"):
-            tag += f"; fetched {_ago(data.get('fetched_at'))}"
-        print(f"benchmarks: {scored}/{len(scores)} scored ({tag})")
-        for score in scores:
-            if isinstance(score, dict) and score.get("score") is None:
-                reason = score.get("reason") or "no reason provided"
-                print(f"  unscored: {score.get('id', '<unknown model>')} — {reason}")
     return 0
 
 
@@ -2463,8 +2420,6 @@ def _main(argv: list[str] | None = None) -> int:
         return _cmd_classify(args)
     if args.cmd == "fetch-models":
         return _cmd_fetch_models(args)
-    if args.cmd == "fetch-benchmarks":
-        return _cmd_fetch_benchmarks(args)
     if args.cmd == "quota":
         return _cmd_quota(args)
     if args.cmd == "acquire":

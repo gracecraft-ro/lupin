@@ -13,7 +13,7 @@ from unittest import mock
 import pytest
 import redis as redis_lib
 
-from lupin import agent, benchmark_fetch, cli, commands, loop_runtime, loops, machines, quota, slots
+from lupin import agent, cli, commands, loop_runtime, loops, machines, quota, slots
 
 
 @pytest.fixture(autouse=True)
@@ -397,19 +397,6 @@ def test_main_turns_an_uncaught_acl_denial_into_exit_three(monkeypatch, capsys):
     err = capsys.readouterr().err
     assert "redis denied the command" in err
     assert "a Redis step in this command" in err
-    assert "Traceback" not in err
-
-
-def test_fetch_benchmarks_acl_denial_exits_three_and_names_the_refresh(monkeypatch, capsys):
-    def denied(**_kwargs):
-        raise redis_lib.exceptions.NoPermissionError("User x has no permissions to run the 'eval' command.")
-
-    monkeypatch.setattr(benchmark_fetch, "refresh_snapshot", denied)
-    assert cli.main(["fetch-benchmarks"]) == 3
-
-    err = capsys.readouterr().err
-    assert "redis denied the command" in err
-    assert "For the benchmark refresh." in err
     assert "Traceback" not in err
 
 
@@ -1316,7 +1303,7 @@ def test_route_unknown_category_or_size_is_a_usage_error_not_a_traceback(capsys)
 def test_route_prints_a_reason_when_quota_defers(monkeypatch, capsys):
     result = {
         "tier": "tier1",
-        "model": "sonnet",
+        "provider": "claude",
         "effort": "high",
         "wait_seconds": 3600,
         "reason": "all allowed models are blocked by quota",
@@ -1331,7 +1318,7 @@ def test_route_prints_a_reason_when_quota_defers(monkeypatch, capsys):
 
 
 def test_route_plain_output_names_a_provider_not_a_model(monkeypatch, capsys):
-    result = {"tier": "tier1", "model": "openai-codex/gpt-6-sol", "effort": "high"}
+    result = {"tier": "tier1", "provider": "openai", "effort": "high"}
     monkeypatch.setattr(cli.route_mod, "route", lambda *args, **kwargs: result)
 
     assert cli.main(["route", "coding", "size-m"]) == 0
@@ -1342,7 +1329,7 @@ def test_route_plain_output_names_a_provider_not_a_model(monkeypatch, capsys):
 def test_route_reports_a_bad_model_tier_file(monkeypatch, tmp_path, capsys):
     path = tmp_path / "tiers.json"
     path.write_text(
-        json.dumps({"coding": {"tiers": {"tier1": [{"model": "custom"}]}}}),
+        json.dumps({"coding": {"tiers": {"tier1": [{"provider": "claude"}]}}}),
         encoding="utf-8",
     )
     monkeypatch.setenv("LUPIN_MODEL_TIERS", str(path))
@@ -1358,7 +1345,7 @@ def test_route_reports_a_bad_model_tier_file(monkeypatch, tmp_path, capsys):
 def test_place_reports_a_missing_model_category(monkeypatch, tmp_path, capsys):
     path = tmp_path / "tiers.json"
     path.write_text(
-        json.dumps({"coding": {"tiers": {"tier1": [{"model": "custom", "effort": "high"}]}}}),
+        json.dumps({"coding": {"tiers": {"tier1": [{"provider": "claude", "effort": "high"}]}}}),
         encoding="utf-8",
     )
     monkeypatch.setenv("LUPIN_MODEL_TIERS", str(path))

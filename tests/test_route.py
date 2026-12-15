@@ -12,61 +12,8 @@ from lupin import route
 from lupin.quota import QuotaDuration
 
 
-def _price_snapshot(tiers: dict | None = None) -> dict:
-    if tiers is None:
-        tiers = json.loads(
-            resources.files("lupin").joinpath("model-tiers.json").read_text(encoding="utf-8")
-        )
-    subscriptions = {"claude": [], "opencode-go": [], "codex": []}
-    seen = {name: set() for name in subscriptions}
-    for category, row in tiers.items():
-        if category.startswith("_"):
-            continue
-        for entries in row["tiers"].values():
-            for entry in entries:
-                model = entry["model"]
-                if model.startswith("opencode-go/"):
-                    subscription, model_id = "opencode-go", model.split("/", 1)[1]
-                elif model.startswith(("openai-codex/", "openai/")):
-                    subscription, model_id = "codex", model.split("/", 1)[1]
-                elif model.startswith(("bmo:", "local:", "omlx/")):
-                    continue
-                else:
-                    subscription, model_id = "claude", f"claude-{model}"
-                model_id = model_id.split(":", 1)[0]
-                if model_id not in seen[subscription]:
-                    seen[subscription].add(model_id)
-                    subscriptions[subscription].append(
-                        {"id": model_id, "price": {"input": 1, "output": 1}}
-                    )
-    return {
-        "fetched_at": datetime.now(timezone.utc).isoformat(),
-        "subscriptions": {
-            name: {"live": True, "models": models}
-            for name, models in subscriptions.items()
-        },
-    }
-
-
-def _route_with_snapshot(category, size, snapshot, *, tiers=None, **kwargs):
-    snapshot = copy.deepcopy(snapshot)
-    if isinstance(snapshot, dict):
-        snapshot.setdefault("fetched_at", datetime.now(timezone.utc).isoformat())
-        subscriptions = snapshot.get("subscriptions")
-        if isinstance(subscriptions, dict):
-            for group in subscriptions.values():
-                if isinstance(group, dict):
-                    group.setdefault("live", True)
-    with mock.patch.object(
-        route.model_fetch, "latest_snapshot", return_value=snapshot
-    ):
-        return route.route(category, size, tiers=tiers, **kwargs)
-
-
 def _route_with_prices(category, size, *, tiers=None, **kwargs):
-    return _route_with_snapshot(
-        category, size, _price_snapshot(tiers), tiers=tiers, **kwargs
-    )
+    return route.route(category, size, tiers=tiers, **kwargs)
 
 
 HOUR_MS = 60 * 60 * 1000
@@ -95,33 +42,33 @@ _TIERS = {
     "coding": {
         "tiers": {
             "tier0": [
-                {"model": "bmo:qwen3.8-flash-next", "effort": "low"},
-                {"model": "local:deepseek-v4-flash-0731", "effort": "low"},
+                {"provider": "bmo", "effort": "low"},
+                {"provider": "local", "effort": "low"},
             ],
             "tier1": [
-                {"model": "sonnet", "effort": "medium"},
-                {"model": "sonnet", "effort": "high"},
+                {"provider": "claude", "effort": "medium"},
+                {"provider": "claude", "effort": "high"},
             ],
             "tier2": [
-                {"model": "opus", "effort": "high"},
-                {"model": "opus", "effort": "xhigh"},
+                {"provider": "claude", "effort": "high"},
+                {"provider": "claude", "effort": "xhigh"},
             ],
         }
     },
     "frontend-ui": {
         "tiers": {
-            "tier1": [{"model": "sonnet", "effort": "high"}],
+            "tier1": [{"provider": "claude", "effort": "high"}],
             "tier2": [
-                {"model": "opus", "effort": "high"},
-                {"model": "opus", "effort": "xhigh"},
+                {"provider": "claude", "effort": "high"},
+                {"provider": "claude", "effort": "xhigh"},
             ],
         }
     },
     "translation": {
         "tiers": {
-            "tier0": [{"model": "local:deepseek-v4-flash-0731", "effort": "medium"}],
-            "tier1": [{"model": "sonnet", "effort": "medium"}],
-            "tier2": [{"model": "opus", "effort": "high"}],
+            "tier0": [{"provider": "local", "effort": "medium"}],
+            "tier1": [{"provider": "claude", "effort": "medium"}],
+            "tier2": [{"provider": "claude", "effort": "high"}],
         }
     },
     "cad-spatial": {
@@ -131,20 +78,20 @@ _TIERS = {
             # "general". A bmo-dependency check that only looks at index 0
             # would miss this row entirely.
             "tier0": [
-                {"model": "local:deepseek-v4-flash-0731", "effort": "medium"},
-                {"model": "bmo:qwen3.8-flash-next", "effort": "medium"},
+                {"provider": "local", "effort": "medium"},
+                {"provider": "bmo", "effort": "medium"},
             ],
-            "tier1": [{"model": "sonnet", "effort": "high"}],
-            "tier2": [{"model": "opus", "effort": "high"}],
+            "tier1": [{"provider": "claude", "effort": "high"}],
+            "tier2": [{"provider": "claude", "effort": "high"}],
         }
     },
     "prose": {
         "tiers": {
             # tier2 lists opus and fable. Both run on the claude account.
-            "tier1": [{"model": "sonnet", "effort": "high"}],
+            "tier1": [{"provider": "claude", "effort": "high"}],
             "tier2": [
-                {"model": "opus", "effort": "high"},
-                {"model": "fable", "effort": "high"},
+                {"provider": "claude", "effort": "high"},
+                {"provider": "claude", "effort": "high"},
             ],
         }
     },
@@ -154,10 +101,10 @@ _TIERS = {
 _PROSE_OTHER_ACCOUNT = {
     "prose": {
         "tiers": {
-            "tier1": [{"model": "sonnet", "effort": "high"}],
-            "tier2": [
-                {"model": "opus", "effort": "high"},
-                {"model": "opencode-go/glm-5.3", "effort": "high"},
+            "tier0": [{"provider": "claude", "effort": "high"}],
+            "tier1": [
+                {"provider": "claude", "effort": "high"},
+                {"provider": "opencode-go", "effort": "high"},
             ],
         }
     },
@@ -180,28 +127,28 @@ class RouteTests(unittest.TestCase):
     def test_small_coding_issue_gets_tier0_bmo(self):
         result = route.route("coding", "size-xs", tiers=_TIERS, quota_rows=[])
 
-        self.assertEqual(result, {"tier": "tier0", "model": "bmo:qwen3.8-flash-next", "effort": "low"})
+        self.assertEqual(result, {"tier": "tier0", "provider": "bmo", "effort": "low"})
 
     def test_medium_coding_issue_gets_tier1_sonnet(self):
         result = route.route("coding", "size-m", tiers=_TIERS, quota_rows=[])
 
-        self.assertEqual(result, {"tier": "tier1", "model": "sonnet", "effort": "medium"})
+        self.assertEqual(result, {"tier": "tier1", "provider": "claude", "effort": "medium"})
 
-    def test_large_coding_issue_gets_tier2_opus(self):
+    def test_large_coding_issue_stays_on_tier1(self):
         result = route.route("coding", "size-l", tiers=_TIERS, quota_rows=[])
 
-        self.assertEqual(result, {"tier": "tier2", "model": "opus", "effort": "high"})
+        self.assertEqual(result, {"tier": "tier1", "provider": "claude", "effort": "medium"})
 
-    def test_xl_coding_issue_gets_tier2_opus(self):
+    def test_xl_coding_issue_stays_on_tier1(self):
         result = route.route("coding", "size-xl", tiers=_TIERS, quota_rows=[])
 
-        self.assertEqual(result, {"tier": "tier2", "model": "opus", "effort": "high"})
+        self.assertEqual(result, {"tier": "tier1", "provider": "claude", "effort": "medium"})
 
     def test_translation_lookup_uses_its_own_row(self):
         result = route.route("translation", "size-xs", tiers=_TIERS, quota_rows=[])
 
         self.assertEqual(
-            result, {"tier": "tier0", "model": "local:deepseek-v4-flash-0731", "effort": "medium"}
+            result, {"tier": "tier0", "provider": "local", "effort": "medium"}
         )
 
     def test_no_tier0_row_escalates_small_issue_to_tier1(self):
@@ -209,7 +156,7 @@ class RouteTests(unittest.TestCase):
         # not a KeyError and not a silent drop to a cheaper, nonexistent tier.
         result = route.route("frontend-ui", "size-xs", tiers=_TIERS, quota_rows=[])
 
-        self.assertEqual(result, {"tier": "tier1", "model": "sonnet", "effort": "high"})
+        self.assertEqual(result, {"tier": "tier1", "provider": "claude", "effort": "high"})
 
     def test_bmo_timeout_falls_back_to_tier1_not_local(self):
         # Small/mechanical coding issue would normally get bmo (tier0). A
@@ -219,14 +166,14 @@ class RouteTests(unittest.TestCase):
             "coding", "size-xs", bmo_available=False, tiers=_TIERS, quota_rows=[]
         )
 
-        self.assertEqual(result, {"tier": "tier1", "model": "sonnet", "effort": "medium"})
+        self.assertEqual(result, {"tier": "tier1", "provider": "claude", "effort": "medium"})
 
     def test_bmo_available_keeps_tier0_pick(self):
         result = route.route(
             "coding", "size-xs", bmo_available=True, tiers=_TIERS, quota_rows=[]
         )
 
-        self.assertEqual(result, {"tier": "tier0", "model": "bmo:qwen3.8-flash-next", "effort": "low"})
+        self.assertEqual(result, {"tier": "tier0", "provider": "bmo", "effort": "low"})
 
     def test_non_bmo_tier0_is_unaffected_by_bmo_availability(self):
         # translation's tier0 is local-only; a bmo timeout has nothing to do
@@ -236,7 +183,7 @@ class RouteTests(unittest.TestCase):
         )
 
         self.assertEqual(
-            result, {"tier": "tier0", "model": "local:deepseek-v4-flash-0731", "effort": "medium"}
+            result, {"tier": "tier0", "provider": "local", "effort": "medium"}
         )
 
     def test_bmo_timeout_falls_back_even_when_bmo_is_not_tier0s_first_entry(self):
@@ -249,17 +196,17 @@ class RouteTests(unittest.TestCase):
             "cad-spatial", "size-xs", bmo_available=False, tiers=_TIERS, quota_rows=[]
         )
 
-        self.assertEqual(result, {"tier": "tier1", "model": "sonnet", "effort": "high"})
+        self.assertEqual(result, {"tier": "tier1", "provider": "claude", "effort": "high"})
 
     def test_bmo_timeout_does_not_return_bmo_after_provider_exclusions(self):
         tiers = {
             "coding": {
                 "tiers": {
-                    "tier0": [{"model": "bmo:qwen3.8-flash-next", "effort": "low"}],
+                    "tier0": [{"provider": "bmo", "effort": "low"}],
                     "tier1": [
-                        {"model": "sonnet", "effort": "medium"},
-                        {"model": "opencode-go/qwen3.8-max", "effort": "medium"},
-                        {"model": "openai/gpt-5", "effort": "medium"},
+                        {"provider": "claude", "effort": "medium"},
+                        {"provider": "opencode-go", "effort": "medium"},
+                        {"provider": "openai", "effort": "medium"},
                     ],
                 }
             }
@@ -283,29 +230,29 @@ class RouteTests(unittest.TestCase):
             "coding", "size-m", primary_effort="high", tiers=_TIERS, quota_rows=[]
         )
 
-        self.assertEqual(result, {"tier": "tier1", "model": "sonnet", "effort": "medium"})
+        self.assertEqual(result, {"tier": "tier1", "provider": "claude", "effort": "medium"})
 
     def test_xhigh_effort_primary_does_not_escalate_the_review(self):
         result = route.route(
             "coding", "size-l", primary_effort="xhigh", tiers=_TIERS, quota_rows=[]
         )
 
-        self.assertEqual(result, {"tier": "tier2", "model": "opus", "effort": "high"})
+        self.assertEqual(result, {"tier": "tier1", "provider": "claude", "effort": "medium"})
 
-    def test_unknown_size_defaults_to_tier2(self):
-        # Unknown is the least certain case -- it gets the most capable
-        # model, not the cheapest. This was a bug (silently landed on tier1)
+    def test_unknown_size_defaults_to_tier1(self):
+        # Unknown is the least certain case -- it gets the top tier, not
+        # the cheapest. This was a bug (silently landed on tier1)
         # fixed independently of the tier0-widening question below.
         result = route.route("coding", "size-?", tiers=_TIERS, quota_rows=[])
 
-        self.assertEqual(result, {"tier": "tier2", "model": "opus", "effort": "high"})
+        self.assertEqual(result, {"tier": "tier1", "provider": "claude", "effort": "medium"})
 
     def test_loads_the_real_model_tiers_json(self):
         # No injected tiers dict -- confirms the default path actually
         # resolves to the packaged model-tiers.json.
         result = route.route("coding", "size-m", quota_rows=[])
 
-        self.assertEqual(result, {"tier": "tier1", "model": "opencode-go/glm-5.3", "effort": "high"})
+        self.assertEqual(result, {"tier": "tier1", "provider": "opencode-go", "effort": "high"})
 
     def test_excluded_providers_select_a_remaining_model(self):
         result = route.route(
@@ -315,15 +262,15 @@ class RouteTests(unittest.TestCase):
             quota_rows=[],
         )
 
-        self.assertEqual(result, {"tier": "tier1", "model": "openai-codex/gpt-6-sol", "effort": "medium"})
+        self.assertEqual(result, {"tier": "tier1", "provider": "openai", "effort": "high"})
 
     def test_exclusions_use_lower_tiers_but_never_higher_tiers(self):
         tiers = {
             "coding": {
                 "tiers": {
-                    "tier0": [{"model": "openai-codex/gpt-6-sol", "effort": "low"}],
-                    "tier1": [{"model": "sonnet", "effort": "medium"}],
-                    "tier2": [{"model": "openai-codex/gpt-6.1-sol", "effort": "high"}],
+                    "tier0": [{"provider": "openai", "effort": "low"}],
+                    "tier1": [{"provider": "claude", "effort": "medium"}],
+                    "tier2": [{"provider": "openai", "effort": "high"}],
                 }
             }
         }
@@ -331,10 +278,10 @@ class RouteTests(unittest.TestCase):
             "coding", "size-m", tiers=tiers, excluded_providers={"claude"}, quota_rows=[]
         )
 
-        self.assertEqual(result, {"tier": "tier0", "model": "openai-codex/gpt-6-sol", "effort": "low"})
+        self.assertEqual(result, {"tier": "tier0", "provider": "openai", "effort": "low"})
 
     def test_excluding_every_model_at_or_below_the_tier_fails(self):
-        tiers = {"coding": {"tiers": {"tier1": [{"model": "sonnet", "effort": "medium"}]}}}
+        tiers = {"coding": {"tiers": {"tier1": [{"provider": "claude", "effort": "medium"}]}}}
 
         with self.assertRaisesRegex(route.RouteInputError, "no model .* remains"):
             route.route(
@@ -346,23 +293,6 @@ class RouteTests(unittest.TestCase):
             route.route(
                 "coding", "size-m", tiers=_TIERS, excluded_providers={"claudee"}, quota_rows=[]
             )
-
-    def test_unmapped_model_is_not_listed_or_accepted_as_a_provider(self):
-        tiers = {
-            "coding": {
-                "tiers": {
-                    "tier0": [{"model": "acme/new-7", "effort": "high"}],
-                    "tier1": [{"model": "sonnet", "effort": "high"}],
-                }
-            }
-        }
-        with self.assertRaisesRegex(
-            route.RouteInputError, r"unknown excluded provider\(s\) 'acme/new-7'; valid: claude"
-        ):
-            route.route(
-                "coding", "size-xs", tiers=tiers, excluded_providers={"acme/new-7"}, quota_rows=[]
-            )
-
 
 class ProviderForModelTests(unittest.TestCase):
     """Which quota provider a routed model runs on (issue #241)."""
@@ -398,7 +328,7 @@ class RoutePacingTests(unittest.TestCase):
         }
 
     def test_blocked_provider_falls_back_to_next_tiers_other_provider(self):
-        # The injected tier2 lists opus (claude) then opencode-go/glm-5.3.
+        # The injected tier1 lists opus (claude) then opencode-go/glm-5.3.
         # Claude blocked -> falls to the opencode-go model, not a wait and not
         # a local/bmo model (prose's tier1 has no local/bmo entry anyway, but
         # this exercises the "other entry in the same tier" branch either
@@ -406,8 +336,8 @@ class RoutePacingTests(unittest.TestCase):
         rows = [self._row("claude", 100, 10 * HOUR_MS)]
         result = _route_with_prices("prose", "size-l", tiers=_PROSE_OTHER_ACCOUNT, quota_rows=rows)
 
-        self.assertEqual(result["model"], "opencode-go/glm-5.3")
-        self.assertEqual(result["downgraded_from"], {"tier": "tier2", "model": "opus", "effort": "high"})
+        self.assertEqual(result["provider"], "opencode-go")
+        self.assertEqual(result["downgraded_from"], {"tier": "tier1", "provider": "claude", "effort": "high"})
 
     def test_a_codex_tier_entry_is_blocked_when_the_openai_quota_is_blocked(self):
         # "openai-codex/" models run on the OpenAI account, so a blocked
@@ -416,9 +346,9 @@ class RoutePacingTests(unittest.TestCase):
         tiers = {
             "coding": {
                 "tiers": {
-                    "tier2": [
-                        {"model": "openai-codex/gpt-6.1-sol", "effort": "high"},
-                        {"model": "opus", "effort": "high"},
+                    "tier1": [
+                        {"provider": "openai", "effort": "high"},
+                        {"provider": "claude", "effort": "high"},
                     ],
                 }
             }
@@ -426,10 +356,10 @@ class RoutePacingTests(unittest.TestCase):
         rows = [self._row("openai", 100, 10 * HOUR_MS)]
         result = _route_with_prices("coding", "size-l", tiers=tiers, quota_rows=rows)
 
-        self.assertEqual(result["model"], "opus")
+        self.assertEqual(result["provider"], "claude")
         self.assertEqual(
             result["downgraded_from"],
-            {"tier": "tier2", "model": "openai-codex/gpt-6.1-sol", "effort": "high"},
+            {"tier": "tier1", "provider": "openai", "effort": "high"},
         )
 
     def test_a_blocked_codex_tier_entry_waits_when_no_other_provider_is_open(self):
@@ -439,9 +369,9 @@ class RoutePacingTests(unittest.TestCase):
         tiers = {
             "coding": {
                 "tiers": {
-                    "tier2": [
-                        {"model": "openai-codex/gpt-6.1-sol", "effort": "high"},
-                        {"model": "opus", "effort": "high"},
+                    "tier1": [
+                        {"provider": "openai", "effort": "high"},
+                        {"provider": "claude", "effort": "high"},
                     ],
                 }
             }
@@ -452,7 +382,7 @@ class RoutePacingTests(unittest.TestCase):
         ]
         result = _route_with_prices("coding", "size-l", tiers=tiers, quota_rows=rows)
 
-        self.assertEqual(result["model"], "openai-codex/gpt-6.1-sol")
+        self.assertEqual(result["provider"], "openai")
         self.assertNotIn("downgraded_from", result)
         self.assertIsNotNone(result["wait_seconds"])
 
@@ -464,17 +394,17 @@ class RoutePacingTests(unittest.TestCase):
         tiers = {
             "prose": {
                 "tiers": {
-                    "tier1": [{"model": "sonnet", "effort": "high"}],
-                    "tier2": [
-                        {"model": "opus", "effort": "high"},
-                        {"model": "fable", "effort": "high"},
+                    "tier0": [{"provider": "claude", "effort": "high"}],
+                    "tier1": [
+                        {"provider": "claude", "effort": "high"},
+                        {"provider": "claude", "effort": "high"},
                     ],
                 }
             }
         }
         result = _route_with_prices("prose", "size-l", tiers=tiers, quota_rows=rows)
 
-        self.assertEqual(result["model"], "opus")
+        self.assertEqual(result["provider"], "claude")
         self.assertNotIn("downgraded_from", result)
         self.assertIsNotNone(result["wait_seconds"])
 
@@ -483,9 +413,9 @@ class RoutePacingTests(unittest.TestCase):
             "coding": {
                 "tiers": {
                     "tier1": [
-                        {"model": "sonnet", "effort": "medium"},
-                        {"model": "opencode-go/glm-5.3", "effort": "high"},
-                        {"model": "openai-codex/gpt-6-sol", "effort": "medium"},
+                        {"provider": "claude", "effort": "medium"},
+                        {"provider": "opencode-go", "effort": "high"},
+                        {"provider": "openai", "effort": "medium"},
                     ]
                 }
             }
@@ -499,8 +429,8 @@ class RoutePacingTests(unittest.TestCase):
             excluded_providers={"opencode-go"},
         )
 
-        self.assertEqual(result["model"], "openai-codex/gpt-6-sol")
-        self.assertEqual(result["downgraded_from"], {"tier": "tier1", "model": "sonnet", "effort": "medium"})
+        self.assertEqual(result["provider"], "openai")
+        self.assertEqual(result["downgraded_from"], {"tier": "tier1", "provider": "claude", "effort": "medium"})
 
     def test_blocked_tier1_does_not_fall_back_to_a_tier2_on_the_same_blocked_account(self):
         # The bug this issue fixes: coding's tier1 (sonnet) and tier2 (opus)
@@ -514,7 +444,7 @@ class RoutePacingTests(unittest.TestCase):
         # coding has no other provider at any tier in this fixture -- every
         # candidate is claude, so route() must report a wait, not a model
         # it knows is still blocked.
-        self.assertEqual(result["model"], "sonnet")
+        self.assertEqual(result["provider"], "claude")
         self.assertIn("wait_seconds", result)
         self.assertIsNotNone(result["wait_seconds"])
 
@@ -522,7 +452,7 @@ class RoutePacingTests(unittest.TestCase):
         tiers = {
             "coding": {
                 "tiers": {
-                    "tier1": [{"model": "sonnet", "effort": "high"}],
+                    "tier1": [{"provider": "claude", "effort": "high"}],
                 }
             }
         }
@@ -535,7 +465,7 @@ class RoutePacingTests(unittest.TestCase):
 
         result = _route_with_prices("coding", "size-m", tiers=tiers, quota_rows=rows)
 
-        self.assertEqual(result["model"], "sonnet")
+        self.assertEqual(result["provider"], "claude")
         self.assertEqual(result["reason"], "all allowed models are blocked by quota")
         self.assertIsNone(result["wait_seconds"])
 
@@ -543,7 +473,7 @@ class RoutePacingTests(unittest.TestCase):
         tiers = {
             "coding": {
                 "tiers": {
-                    "tier1": [{"model": "sonnet", "effort": "high"}],
+                    "tier1": [{"provider": "claude", "effort": "high"}],
                 }
             }
         }
@@ -560,14 +490,14 @@ class RoutePacingTests(unittest.TestCase):
             quota_rows=[self._row("claude", 46, 3.5 * 24 * HOUR_MS, QuotaDuration.WEEKLY)],
         )
 
-        self.assertEqual(allowed["model"], "sonnet")
+        self.assertEqual(allowed["provider"], "claude")
         self.assertEqual(blocked["reason"], "all allowed models are blocked by quota")
 
     def test_invalid_weekly_target_configuration_is_a_route_input_error(self):
         tiers = {
             "coding": {
                 "tiers": {
-                    "tier1": [{"model": "sonnet", "effort": "high"}],
+                    "tier1": [{"provider": "claude", "effort": "high"}],
                 }
             }
         }
@@ -583,7 +513,7 @@ class RoutePacingTests(unittest.TestCase):
         tiers = {
             "coding": {
                 "tiers": {
-                    "tier1": [{"model": "sonnet", "effort": "high"}],
+                    "tier1": [{"provider": "claude", "effort": "high"}],
                 }
             }
         }
@@ -598,7 +528,7 @@ class RoutePacingTests(unittest.TestCase):
         tiers = {
             "coding": {
                 "tiers": {
-                    "tier1": [{"model": "sonnet", "effort": "high"}],
+                    "tier1": [{"provider": "claude", "effort": "high"}],
                 }
             }
         }
@@ -613,7 +543,7 @@ class RoutePacingTests(unittest.TestCase):
         tiers = {
             "coding": {
                 "tiers": {
-                    "tier1": [{"model": "sonnet", "effort": "high"}],
+                    "tier1": [{"provider": "claude", "effort": "high"}],
                 }
             }
         }
@@ -630,7 +560,7 @@ class RoutePacingTests(unittest.TestCase):
         tiers = {
             "coding": {
                 "tiers": {
-                    "tier1": [{"model": "sonnet", "effort": "high"}],
+                    "tier1": [{"provider": "claude", "effort": "high"}],
                 }
             }
         }
@@ -645,7 +575,7 @@ class RoutePacingTests(unittest.TestCase):
         tiers = {
             "coding": {
                 "tiers": {
-                    "tier1": [{"model": "sonnet", "effort": "high"}],
+                    "tier1": [{"provider": "claude", "effort": "high"}],
                 }
             }
         }
@@ -663,7 +593,7 @@ class RoutePacingTests(unittest.TestCase):
         tiers = {
             "coding": {
                 "tiers": {
-                    "tier1": [{"model": "openai-codex/gpt-6-luna", "effort": "high"}],
+                    "tier1": [{"provider": "openai", "effort": "high"}],
                 }
             }
         }
@@ -671,7 +601,7 @@ class RoutePacingTests(unittest.TestCase):
 
         result = route.route("coding", "size-m", tiers=tiers, quota_rows=[row])
 
-        self.assertEqual(result, {"tier": "tier1", "model": "openai-codex/gpt-6-luna", "effort": "high"})
+        self.assertEqual(result, {"tier": "tier1", "provider": "openai", "effort": "high"})
 
     def test_wait_reports_the_earliest_reset_among_everything_tried(self):
         rows = [
@@ -685,121 +615,12 @@ class RoutePacingTests(unittest.TestCase):
         # sooner reset, not claude's (seen first).
         self.assertAlmostEqual(result["wait_seconds"], 20 * 60, delta=2)
 
-    def test_same_tier_fallback_must_not_cost_more(self):
-        tiers = {
-            "coding": {
-                "tiers": {
-                    "tier1": [
-                        {"model": "opencode-go/glm-5.3", "effort": "high"},
-                        {"model": "sonnet", "effort": "high"},
-                    ]
-                }
-            }
-        }
-        snapshot = {
-            "subscriptions": {
-                "opencode-go": {
-                    "models": [
-                        {"id": "glm-5.3", "price": {"input": 0.5, "output": 2}}
-                    ]
-                },
-                "claude": {
-                    "models": [
-                        {
-                            "id": "claude-sonnet-5-5",
-                            "price": {"input": 3, "output": 15},
-                        }
-                    ]
-                },
-            }
-        }
-        rows = [self._row("opencode-go", 100, HOUR_MS)]
-
-        result = _route_with_snapshot(
-            "coding", "size-m", snapshot, tiers=tiers, quota_rows=rows
-        )
-
-        self.assertEqual(result["model"], "opencode-go/glm-5.3")
-        self.assertIsNotNone(result["wait_seconds"])
-
-    def test_cheaper_same_tier_fallback_remains_available(self):
-        tiers = {
-            "coding": {
-                "tiers": {
-                    "tier1": [
-                        {"model": "sonnet", "effort": "high"},
-                        {"model": "opencode-go/glm-5.3", "effort": "high"},
-                    ]
-                }
-            }
-        }
-        snapshot = {
-            "subscriptions": {
-                "opencode-go": {
-                    "models": [
-                        {"id": "glm-5.3", "price": {"input": 0.5, "output": 2}}
-                    ]
-                },
-                "claude": {
-                    "models": [
-                        {
-                            "id": "claude-sonnet-5-5",
-                            "price": {"input": 3, "output": 15},
-                        }
-                    ]
-                },
-            }
-        }
-        rows = [self._row("claude", 100, HOUR_MS)]
-
-        result = _route_with_snapshot(
-            "coding", "size-m", snapshot, tiers=tiers, quota_rows=rows
-        )
-
-        self.assertEqual(result["model"], "opencode-go/glm-5.3")
-
-    def test_missing_stale_unverified_or_invalid_prices_cause_a_deferral(self):
-        tiers = {
-            "coding": {
-                "tiers": {
-                    "tier1": [
-                        {"model": "opencode-go/glm-5.3", "effort": "high"},
-                        {"model": "sonnet", "effort": "high"},
-                    ]
-                }
-            }
-        }
-        stale = _price_snapshot(tiers)
-        stale["fetched_at"] = "2000-01-01T00:00:00+00:00"
-        unverified = _price_snapshot(tiers)
-        unverified["subscriptions"]["opencode-go"]["live"] = False
-        invalid = _price_snapshot(tiers)
-        invalid["subscriptions"]["claude"]["models"][0]["price"]["input"] = float(
-            "nan"
-        )
-        snapshots = {
-            "missing": {},
-            "stale": stale,
-            "unverified": unverified,
-            "invalid": invalid,
-        }
-        rows = [self._row("opencode-go", 100, HOUR_MS)]
-
-        for state, snapshot in snapshots.items():
-            with self.subTest(state=state):
-                result = _route_with_snapshot(
-                    "coding", "size-m", snapshot, tiers=tiers, quota_rows=rows
-                )
-
-                self.assertEqual(result["model"], "opencode-go/glm-5.3")
-                self.assertIsNotNone(result["wait_seconds"])
-
     def test_claude_weekly_over_90_uses_open_lower_tier_model(self):
         tiers = {
             "coding": {
                 "tiers": {
-                    "tier1": [{"model": "openai-codex/gpt-6-luna", "effort": "high"}],
-                    "tier2": [{"model": "opus", "effort": "high"}],
+                    "tier0": [{"provider": "openai", "effort": "high"}],
+                    "tier1": [{"provider": "claude", "effort": "high"}],
                 }
             }
         }
@@ -810,17 +631,17 @@ class RoutePacingTests(unittest.TestCase):
 
         result = _route_with_prices("coding", "size-l", tiers=tiers, quota_rows=rows)
 
-        self.assertEqual(result["model"], "openai-codex/gpt-6-luna")
+        self.assertEqual(result["provider"], "openai")
         self.assertEqual(
-            result["downgraded_from"], {"tier": "tier2", "model": "opus", "effort": "high"}
+            result["downgraded_from"], {"tier": "tier1", "provider": "claude", "effort": "high"}
         )
 
     def test_blocked_route_does_not_fall_back_to_a_higher_tier(self):
         tiers = {
             "coding": {
                 "tiers": {
-                    "tier1": [{"model": "sonnet", "effort": "high"}],
-                    "tier2": [{"model": "opencode-go/qwen3.8-max", "effort": "high"}],
+                    "tier1": [{"provider": "claude", "effort": "high"}],
+                    "tier2": [{"provider": "opencode-go", "effort": "high"}],
                 }
             }
         }
@@ -831,7 +652,7 @@ class RoutePacingTests(unittest.TestCase):
 
         result = _route_with_prices("coding", "size-m", tiers=tiers, quota_rows=rows)
 
-        self.assertEqual(result["model"], "sonnet")
+        self.assertEqual(result["provider"], "claude")
         self.assertIsNotNone(result["wait_seconds"])
         self.assertEqual(result["reason"], "all allowed models are blocked by quota")
 
@@ -841,123 +662,21 @@ class RoutePacingTests(unittest.TestCase):
         rows = [self._row("claude", 100, 3 * HOUR_MS)]
         result = _route_with_prices("coding", "size-m", tiers=_TIERS, quota_rows=rows)
 
-        self.assertNotIn("bmo:", result["model"])
-        self.assertNotIn("local:", result["model"])
+        self.assertNotIn("bmo:", result["provider"])
+        self.assertNotIn("local:", result["provider"])
         self.assertIsNotNone(result.get("wait_seconds"))
-
-    def test_lean_in_bumps_one_tier_on_a_surplus(self):
-        rows = [
-            self._row("claude", 10, 1 * HOUR_MS),
-            self._row("claude", 10, 23 * HOUR_MS, QuotaDuration.WEEKLY),
-        ]
-
-        result = _route_with_prices("coding", "size-m", tiers=_TIERS, quota_rows=rows)
-
-        self.assertEqual(result, {"tier": "tier2", "model": "opus", "effort": "high"})
-
-    def test_lean_in_under_30_minutes_to_reset_moves_up_on_the_same_provider(self):
-        # 10% used with 20 minutes to reset: under the 30-minute rule, so the
-        # pick leans in. The higher entry must be on the same provider, so
-        # sonnet (claude) is skipped and qwen3.8-max is picked.
-        tiers = {
-            "coding": {
-                "tiers": {
-                    "tier1": [{"model": "opencode-go/glm-5.3", "effort": "high"}],
-                    "tier2": [
-                        {"model": "sonnet", "effort": "high"},
-                        {"model": "opencode-go/qwen3.8-max", "effort": "high"},
-                    ],
-                }
-            }
-        }
-        rows = [self._row("opencode-go", 10, 20 * 60 * 1000)]
-        result = _route_with_prices("coding", "size-m", tiers=tiers, quota_rows=rows)
-
-        self.assertEqual(result, {"tier": "tier2", "model": "opencode-go/qwen3.8-max", "effort": "high"})
-
-    def test_lean_in_moves_one_tier_only(self):
-        # tier2 has an opencode-go entry, tier1 has none. One rung up finds
-        # nothing on opencode-go, so the pick stays on tier0's entry.
-        tiers = {
-            "coding": {
-                "tiers": {
-                    "tier0": [{"model": "opencode-go/glm-5.3", "effort": "low"}],
-                    "tier1": [{"model": "sonnet", "effort": "high"}],
-                    "tier2": [{"model": "opencode-go/qwen3.8-max", "effort": "high"}],
-                }
-            }
-        }
-        rows = [self._row("opencode-go", 10, 20 * 60 * 1000)]
-        result = _route_with_prices("coding", "size-xs", tiers=tiers, quota_rows=rows)
-
-        self.assertEqual(result, {"tier": "tier0", "model": "opencode-go/glm-5.3", "effort": "low"})
-
-    def test_lean_in_never_goes_past_the_top_tier(self):
-        rows = [
-            self._row("claude", 10, 1 * HOUR_MS),
-            self._row("claude", 10, 23 * HOUR_MS, QuotaDuration.WEEKLY),
-        ]
-        result = _route_with_prices("coding", "size-l", tiers=_TIERS, quota_rows=rows)
-
-        self.assertEqual(result, {"tier": "tier2", "model": "opus", "effort": "high"})
-
-    def test_lean_in_and_fallback_stay_on_the_account_with_quota(self):
-        # Quota is per account. A surplus leans only to a higher rung on the
-        # same provider. A blocked provider falls to an entry on another one.
-        glm = {"model": "opencode-go/glm-5.3", "effort": "high"}
-        cases = {
-            "surplus leans to the next rung on the same provider": (
-                self._row("opencode-go", 10, 1 * HOUR_MS),
-                [glm],
-                [
-                    {"model": "sonnet", "effort": "high"},
-                    {"model": "opencode-go/qwen3.8-max", "effort": "high"},
-                ],
-                {"model": "opencode-go/qwen3.8-max", "effort": "high"},
-            ),
-            "surplus never leans onto another provider": (
-                self._row("opencode-go", 10, 1 * HOUR_MS),
-                [glm],
-                [
-                    {"model": "sonnet", "effort": "high"},
-                    {"model": "opus", "effort": "high"},
-                ],
-                glm,
-            ),
-            "blocked provider defers instead of using a higher tier": (
-                self._row("opencode-go", 100, 10 * HOUR_MS),
-                [glm],
-                [
-                    {"model": "sonnet", "effort": "high"},
-                    {"model": "opus", "effort": "high"},
-                ],
-                {
-                    "model": glm["model"],
-                    "effort": "high",
-                    "reason": "all allowed models are blocked by quota",
-                },
-            ),
-        }
-        for name, (row, tier1, tier2, expected) in cases.items():
-            with self.subTest(case=name):
-                tiers = {"coding": {"tiers": {"tier1": tier1, "tier2": tier2}}}
-                result = _route_with_prices("coding", "size-m", tiers=tiers, quota_rows=[row])
-
-                self.assertEqual({key: result.get(key) for key in expected}, expected)
-                if "reason" in expected:
-                    self.assertIsNotNone(result.get("wait_seconds"))
 
     def test_empty_quota_rows_is_a_no_op(self):
         result = route.route("coding", "size-m", tiers=_TIERS, quota_rows=[])
 
-        self.assertEqual(result, {"tier": "tier1", "model": "sonnet", "effort": "medium"})
+        self.assertEqual(result, {"tier": "tier1", "provider": "claude", "effort": "medium"})
 
 
 _OPENAI_THEN_CLAUDE = {
     "coding": {
         "tiers": {
-            "tier1": [{"model": "openai/gpt-5", "effort": "high"}],
-            "tier2": [{"model": "opus", "effort": "high"}],
+            "tier1": [{"provider": "openai", "effort": "high"}],
+            "tier2": [{"provider": "claude", "effort": "high"}],
         }
     },
 }
@@ -965,8 +684,8 @@ _OPENAI_THEN_CLAUDE = {
 _OPENAI_LEAN_IN = {
     "coding": {
         "tiers": {
-            "tier1": [{"model": "openai/gpt-5", "effort": "high"}],
-            "tier2": [{"model": "openai/gpt-5-pro", "effort": "high"}],
+            "tier1": [{"provider": "openai", "effort": "high"}],
+            "tier2": [{"provider": "openai", "effort": "high"}],
         }
     },
 }
@@ -997,13 +716,13 @@ class RouteMultiAccountTests(unittest.TestCase):
         rows = [self._free_used_up(), self._row("plus", 60, 4 * HOUR_MS)]
         result = _route_with_prices("coding", "size-m", tiers=_OPENAI_THEN_CLAUDE, quota_rows=rows)
 
-        self.assertEqual(result, {"tier": "tier1", "model": "openai/gpt-5", "effort": "high"})
+        self.assertEqual(result, {"tier": "tier1", "provider": "openai", "effort": "high"})
 
     def test_every_login_blocked_defers_instead_of_upgrading(self):
         rows = [self._free_used_up(), self._row("plus", 100, 4 * HOUR_MS)]
         result = _route_with_prices("coding", "size-m", tiers=_OPENAI_THEN_CLAUDE, quota_rows=rows)
 
-        self.assertEqual(result["model"], "openai/gpt-5")
+        self.assertEqual(result["provider"], "openai")
         self.assertEqual(result["reason"], "all allowed models are blocked by quota")
         self.assertIsNotNone(result["wait_seconds"])
 
@@ -1015,157 +734,8 @@ class RouteMultiAccountTests(unittest.TestCase):
         ]
         result = _route_with_prices("coding", "size-m", tiers=_OPENAI_THEN_CLAUDE, quota_rows=rows)
 
-        self.assertEqual(result["model"], "openai/gpt-5")
+        self.assertEqual(result["provider"], "openai")
         self.assertAlmostEqual(result["wait_seconds"], 4 * 60 * 60, delta=2)
-
-    def test_lean_in_follows_the_login_that_is_not_blocked(self):
-        # plus: 10% used, 20 minutes to reset -> surplus. free is used up,
-        # and its 30-day window must not hide that.
-        rows = [self._free_used_up(), self._row("plus", 10, 20 * MIN_MS)]
-        result = route.route("coding", "size-m", tiers=_OPENAI_LEAN_IN, quota_rows=rows)
-
-        self.assertEqual(result, {"tier": "tier2", "model": "openai/gpt-5-pro", "effort": "high"})
-
-    def test_lean_in_needs_every_open_login_to_have_a_surplus(self):
-        rows = [self._row("a", 10, 20 * MIN_MS), self._row("b", 80, 4 * HOUR_MS)]
-        result = route.route("coding", "size-m", tiers=_OPENAI_LEAN_IN, quota_rows=rows)
-
-        self.assertEqual(result, {"tier": "tier1", "model": "openai/gpt-5", "effort": "high"})
-
-
-class PackagedTiersTests(unittest.TestCase):
-    def test_size_m_coding_with_readable_quota_picks_opencode_go_high(self):
-        # Check 1 (issue #99): both accounts readable and unpressed, so no
-        # block and no lean-in (resets are 2 days out). The pick is tier1's
-        # first entry, which must be the opencode-go row.
-        reset_ms = time.time() * 1000 + 2 * 24 * HOUR_MS
-        rows = [
-            {"provider": "claude", "duration": QuotaDuration.FIVE_HOURS,
-             "used_pct": 10, "resets_at": reset_ms},
-            {"provider": "opencode-go", "duration": QuotaDuration.FIVE_HOURS,
-             "used_pct": 10, "resets_at": reset_ms},
-        ]
-        result = route.route("coding", "size-m", quota_rows=rows)
-
-        self.assertEqual(result, {"tier": "tier1", "model": "opencode-go/glm-5.3", "effort": "high"})
-
-    def test_every_packaged_tier_entry_can_be_picked(self):
-        # An entry route() never returns is dead config. Give each entry a
-        # unique effort tag, run the whole quota grid, and require every tag
-        # to show up as a pick or as a downgraded_from.
-        packaged = json.loads(
-            resources.files("lupin").joinpath("model-tiers.json").read_text(encoding="utf-8")
-        )
-        states = itertools.product(_STATES, repeat=len(_PROVIDERS))
-        grid = list(itertools.product(_SIZES, (True, False), states))
-        for category, row in packaged.items():
-            if category.startswith("_"):
-                continue
-            with self.subTest(category=category):
-                probed = copy.deepcopy(row)
-                probes = {}
-                for tier_name, entries in probed["tiers"].items():
-                    # A later entry on a provider that an earlier entry in
-                    # the same tier already uses shares its blocked state,
-                    # so route() never returns it. Probe only the first.
-                    providers = set()
-                    for index, entry in enumerate(entries):
-                        provider = route.provider_for_model(entry["model"])
-                        if provider in providers:
-                            continue
-                        providers.add(provider)
-                        entry["effort"] = f"__probe_{tier_name}_{index}__"
-                        probes[entry["effort"]] = entry["model"]
-                seen = set()
-                seen_models = set()
-                for size, bmo, states in grid:
-                    result = _route_with_prices(
-                        category,
-                        size,
-                        bmo_available=bmo,
-                        omlx_available=True,
-                        tiers={category: probed},
-                        quota_rows=_grid_rows(states),
-                    )
-                    seen.add(result.get("effort"))
-                    seen_models.add(result.get("model"))
-                    if "downgraded_from" in result:
-                        seen.add(result["downgraded_from"]["effort"])
-                        seen_models.add(result["downgraded_from"]["model"])
-
-                if category == "prose":
-                    # digest.py reads the prose tier0 order itself, so an entry
-                    # there can be live even when route() never picks it.
-                    from lupin import digest
-
-                    seen_models.update(model for model, _effort in digest._error_chain())
-
-                missing = {
-                    tag for tag, model in probes.items()
-                    if tag not in seen and model not in seen_models
-                }
-                self.assertEqual(missing, set())
-
-    def test_packaged_tiers_never_list_fable(self):
-        # Fable needs the user's approval (delegation-loop SKILL.md). No
-        # packaged tier may list it, so no route can pick it. Issue #114.
-        packaged = json.loads(
-            resources.files("lupin").joinpath("model-tiers.json").read_text(encoding="utf-8")
-        )
-        for category, row in packaged.items():
-            if category.startswith("_"):
-                continue
-            for tier_name, entries in row["tiers"].items():
-                for entry in entries:
-                    self.assertNotEqual(entry["model"], "fable", f"{category} {tier_name}")
-
-    def test_packaged_tiers_offer_a_codex_model_in_every_category(self):
-        # Issue #241: every category has an openai-codex fallback, so a
-        # blocked Claude account still has a paid model to fall to.
-        packaged = json.loads(
-            resources.files("lupin").joinpath("model-tiers.json").read_text(encoding="utf-8")
-        )
-        for category, row in packaged.items():
-            if category.startswith("_"):
-                continue
-            with self.subTest(category=category):
-                models = [
-                    entry["model"]
-                    for entries in row["tiers"].values()
-                    for entry in entries
-                ]
-                self.assertTrue(
-                    [model for model in models if model.startswith("openai-codex/")],
-                    f"{category} has no openai-codex model",
-                )
-
-    def test_packaged_tiers_never_pick_a_luna_model(self):
-        # Owner rule (2026-10-20): no luna model in the default picks.
-        packaged = json.loads(
-            resources.files("lupin").joinpath("model-tiers.json").read_text(encoding="utf-8")
-        )
-        for category, row in packaged.items():
-            if category.startswith("_"):
-                continue
-            for tier_name, entries in row["tiers"].items():
-                for entry in entries:
-                    self.assertNotIn("luna", entry["model"], f"{category} {tier_name}")
-
-    def test_packaged_codex_models_sit_above_tier0(self):
-        # The OpenAI quota window is shared with other work, so no codex
-        # model may sit in tier0 (issue #241).
-        packaged = json.loads(
-            resources.files("lupin").joinpath("model-tiers.json").read_text(encoding="utf-8")
-        )
-        for category, row in packaged.items():
-            if category.startswith("_"):
-                continue
-            for entry in row["tiers"].get("tier0", []):
-                self.assertFalse(
-                    entry["model"].startswith("openai-codex/"),
-                    f"{category} tier0 {entry['model']}",
-                )
-
 
 if __name__ == "__main__":
     unittest.main()

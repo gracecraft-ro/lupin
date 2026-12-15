@@ -23,7 +23,6 @@ Run `lupin --help` for the full list.
 lupin route <category> <size> [--no-bmo] [--primary-effort E] [--json]
 lupin classify --issue-json FILE [--diff-stat FILE] [--json]
 lupin fetch-models [--snapshot-file FILE] [--no-write] [--json]
-lupin fetch-benchmarks [--force] [--json]
 lupin quota [--json]
 lupin review-route (--category C --size S | --issue-json FILE) [--mode M]
 lupin review-route --prefetch N[,N...] [--repo OWNER/REPO] [--json]
@@ -59,15 +58,12 @@ lupin resume [--machine M | --all] [--json]
 
 `route` and `classify` print a plain result by default (`provider effort tier`,
 or `category size`). `route`, `review-route`, and `place` suggest a provider,
-an effort, and a tier. They never name a model. The agent that does the work
-finds the one `model-tiers.json` entry at that category, tier, provider, and
-effort. When quota blocks a route, Lupin first tries other choices
-in that tier, then lower tiers. It uses a fallback only when a live model
-snapshot less than seven days old shows that the fallback's input, output, and
-listed cache prices are no higher than the blocked choice. It skips `bmo`,
-`local`, and `omlx` providers as quota fallbacks. It does not use a higher tier
-to avoid a quota wait. If no allowed provider has quota, `route` prints a reason and a wait
-estimate when it can calculate one. `--no-bmo` skips a tier-0 `bmo:` choice.
+an effort, and a tier. They never name a model. The tool that runs the work
+uses its own configured model. When quota blocks a route, Lupin tries other
+providers in that tier, then lower tiers. It does not use `bmo`, `local`, or
+`omlx` as quota fallbacks. It does not use a higher tier to avoid a quota wait.
+A deferred route gives a reason, and a wait estimate when Lupin can calculate
+one. `--no-bmo` skips a tier-0 `bmo:` choice.
 Add `--json` for a JSON object. A deferred route includes `reason` and
 `wait_seconds`. If the category or size is not known, `route` and
 `review-route` print one line to stderr with valid values and exit 2.
@@ -133,7 +129,7 @@ to 300 seconds for it. bmo serves one request at a time, so this is what stops
 two runs, or a run and a digest, from using it together. The slot is released
 when the run ends. `run` fails with "bmo is in use" when the wait runs out.
 
-`omlx/Qwen3.8-27B-4bit` runs on the owner's Mac. The Mac is off by default.
+`omlx` runs on the owner's Mac. The Mac is off by default.
 `route` picks it only for `size-xs` and `size-s`, and only when bmo is skipped
 (`--no-bmo` or `--exclude-provider bmo`).
 `GET https://omlx.in.human.tube/health` must return 200 in 3 seconds. If not,
@@ -175,7 +171,7 @@ choose among orchestrators, add a profile when you enable the repo. Repeat
 
 ```
 lupin enable my-repo --platform omp \
-  --orchestrator openai-codex/gpt-6.1-sol
+  --orchestrator openai-codex/MODEL
 ```
 
 Profiles are local to each worker. Set them on each worker that can start the
@@ -195,8 +191,8 @@ For OMP, use `--platform omp` with
 `--provider openai-codex|opencode-go`, `--model PROVIDER/MODEL`, or both. Lupin
 refuses an OMP run with neither, and one with a model that has no provider. It
 cannot watch quota for that run. `openai` and `openai/MODEL` still work as
-aliases for `openai-codex` and `openai-codex/MODEL`. Examples: `--model openai-codex/gpt-5.6-luna`, `--model
-opencode-go/deepseek-v4.1-flash:xhigh`. Set auto-compaction for the selected
+aliases for `openai-codex` and `openai-codex/MODEL`. Examples: `--model openai-codex/MODEL`, `--model
+opencode-go/MODEL:xhigh`. Set auto-compaction for the selected
 model in OMP, near 200k tokens. Lupin passes the model to OMP. It does not set
 or check OMP's compaction. These options work with `run` and `once`, and future
 one-off runs keep them. `run --all` applies them to each repo.
@@ -205,7 +201,7 @@ A Claude agent must have an explicit model. Lupin refuses a Claude run with
 no model. It never uses the Claude default. This check also applies when an
 agent starts from saved state or after a quota handoff. Start a Claude agent
 with `--platform claude --model MODEL`, for example
-`--model claude-sonnet-5-5`. `--provider` is OMP only. A bare `claude` profile
+`--model MODEL`. `--provider` is OMP only. A bare `claude` profile
 cannot start an agent.
 
 `once now` starts the listed repos, or every enabled repo when none is listed. A
@@ -357,41 +353,15 @@ the stories with the `repo` and `window` query parameters, for example
 or `7d`. Redis can also hold copies of up to three GitHub attachment images
 for seven days. Screenshot files stay on their worker.
 
-The digest tries these models in order: bmo (`bmo:swift-1.5-iq3_xxs`), then
-`opencode-go/deepseek-v4.1-flash`, then Claude (`haiku`). It reserves the
-fleet `bmo` slot and waits up to 300 seconds. If bmo cannot run, the digest
-tries `omlx/Qwen3.8-27B-4bit` when the Mac is on and its slot is free. A failed
+The digest tries the providers of the `prose` row in order. It names no model.
+It reserves the fleet `bmo` slot and waits up to 300 seconds. It uses the Mac
+(`omlx`) only when the Mac is on and its slot is free. A failed
 or out-of-quota model moves to the next one. Quota and rate-limit errors do not count as tries.
 Other failed calls count, up to three tries. If every model is blocked, the
 debrief appears without a digest, and Lupin tries again later.
 
-`fetch-benchmarks` gets public model scores. It uses the newest model
-snapshot to pick a lookup worker: up to four zero-price OpenCode Go models,
-sorted by ID. It tries each in order and uses the first that answers. If no
-zero-price model is available, it uses the cheapest priced model and prints a
-line to say so. If there is no model snapshot or no OpenCode Go model, it
-prints a line that says to run `lupin fetch-models`.
-
-The worker runs through `omp -p` with maximum thinking. It reads each model's
-Artificial Analysis page for the Intelligence Index score. If the page read
-fails or gives no score, it uses web search for that model. It checks models
-in groups of six, with up to two groups at a time. Each score has its own
-timestamp. A refresh asks only about models with no score or a score older
-than 20 hours. A failed group keeps any earlier scores for its models; it
-does not remove other scores. A lookup that finds no score does not erase a
-verified score. `--force` fetches every score again. Model IDs come from the
-latest `fetch-models` snapshot. If it is missing or empty, Lupin uses active
-model picks from `model-tiers.json`. The prompt gets zero-price IDs only
-when a live snapshot confirms both input and output price are zero.
-
-The Models page shows public scores by task category, for exact model IDs.
-It does not copy a provider-family score to each model. A missing cell means
-no verified score is available. The Notes column shows public observations
-with sources. The page shows no private test results and runs no private
-model tests. "Perf" is each model's average score as a percent of the best
-score for each benchmark. It averages equally across categories with scores.
-"Value" is Perf divided by the average input and output price, in points per
-dollar.
+The Models page lists the providers in each tier. It also lists the models that
+each subscription reports, with prices.
 
 `quota` reads provider quota on machines with provider access, and publishes it
 to shared Redis. The `/usage` page reads these shared rows. It also reads each

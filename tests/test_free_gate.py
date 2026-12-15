@@ -20,14 +20,14 @@ from lupin import free_gate, slots_redis
 _TIERS = {
     "coding": {
         "tiers": {
-            "tier0": [{"model": "bmo:qwen3.8-flash-next", "effort": "low"}],
-            "tier1": [{"model": "sonnet", "effort": "medium"}],
-            "tier2": [{"model": "opus", "effort": "high"}],
+            "tier0": [{"provider": "bmo", "effort": "low"}],
+            "tier1": [{"provider": "claude", "effort": "medium"}],
+            "tier2": [{"provider": "claude", "effort": "high"}],
         }
     }
 }
 
-_BMO_PICK = {"tier": "tier0", "model": "bmo:qwen3.8-flash-next", "effort": "low"}
+_BMO_PICK = {"tier": "tier0", "provider": "bmo", "effort": "low"}
 
 
 def test_bmo_pick_with_free_slot_acquires_immediately(redis_port, flush_redis):
@@ -100,7 +100,7 @@ def test_non_bmo_pick_passes_through_with_no_redis_call(monkeypatch):
     result = free_gate.gate("coding", "size-m", "me", inline=True, tiers=_TIERS, quota_rows=[])
 
     assert result == {
-        "pick": {"tier": "tier1", "model": "sonnet", "effort": "medium"},
+        "pick": {"tier": "tier1", "provider": "claude", "effort": "medium"},
         "bmo_acquired": False,
         "lease": None,
     }

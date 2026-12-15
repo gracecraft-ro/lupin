@@ -1,4 +1,4 @@
-"""Load and validate tiers for routing, the dashboard, and benchmark fallback."""
+"""Load and validate tiers for routing and the dashboard."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import os
 from importlib import resources
 
 SETTING = "LUPIN_MODEL_TIERS"
-TIER_ORDER = ("tier0", "tier1", "tier2")
+TIER_ORDER = ("tier0", "tier1")
 _EFFORTS = {"low", "medium", "high", "xhigh"}
 
 
@@ -80,10 +80,10 @@ def validate(data: object, source: str) -> dict:
                     raise ModelTiersError(
                         f"{source!r}: category {category!r} tier {tier!r} pick {index} must be an object"
                     )
-                model = pick.get("model")
-                if not isinstance(model, str) or not model.strip():
+                provider = pick.get("provider")
+                if not isinstance(provider, str) or not provider.strip():
                     raise ModelTiersError(
-                        f"{source!r}: category {category!r} tier {tier!r} pick {index} needs a model"
+                        f"{source!r}: category {category!r} tier {tier!r} pick {index} needs a provider"
                     )
                 effort = pick.get("effort")
                 if not isinstance(effort, str) or effort not in _EFFORTS:

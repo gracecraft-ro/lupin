@@ -1,7 +1,7 @@
 """Decide how to run a review call, and print the decision as JSON.
 
 This is the wiring for issue #185: `route.route()` (issue #184) already picks
-a {model, effort} pair; this module picks which lock that pair needs, so the
+a {provider, effort} pair; this module picks which lock that pair needs, so the
 shell dispatch code in `hosts/jesus/configuration.nix` can reuse the
 existing claude-dispatch.lock/omp.lock machinery instead of a hardcoded
 model. It decides; it never touches a lock or a process itself -- same
@@ -44,15 +44,15 @@ from . import route
 _TOKEN_RE = re.compile(r"(?:gh[oprsu]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+)")
 
 
-def dispatch_plan(model: str, *, mode: str = "same-unit") -> str:
-    """Return "same_unit", "claude_lock", or "omp_lock" for a routed model.
+def dispatch_plan(provider: str, *, mode: str = "same-unit") -> str:
+    """Return "same_unit", "claude_lock", or "omp_lock" for a routed provider.
 
-    `mode` only matters for a claude model: "same-unit" (the default) means
+    `mode` only matters for a cloud provider: "same-unit" (the default) means
     the caller is itself inside the primary loop's loop-claude-* unit and
     can run the review in-process; "separate" means it cannot, so the result
     picks the lock path instead.
     """
-    if model.startswith(("bmo:", "local:", "omlx/")):
+    if provider in ("bmo", "local", "omlx"):
         return "omp_lock"
     if mode == "separate":
         return "claude_lock"
@@ -77,7 +77,7 @@ def decide(
         primary_effort=primary_effort,
         excluded_providers=excluded_providers,
     )
-    return {**route.suggestion(choice), "plan": dispatch_plan(choice["model"], mode=mode)}
+    return {**choice, "plan": dispatch_plan(choice["provider"], mode=mode)}
 
 def _run_gh_json(args: list[str], *, repo: str | None = None, timeout: int = 60):
     """Run `gh <args> --json ...`, return (data, error).

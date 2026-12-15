@@ -21,26 +21,23 @@ def test_setting_selects_a_file_and_defaults_to_the_bundled_file(tmp_path, monke
 def test_route_uses_the_configured_file_and_reports_a_missing_category(tmp_path, monkeypatch):
     custom = tmp_path / "my-tiers.json"
     _write_tiers(custom, {
-        "coding": {"tiers": {"tier1": [{"model": "opencode-go/custom", "effort": "high"}]}}
+        "coding": {"tiers": {"tier1": [{"provider": "opencode-go", "effort": "high"}]}}
     })
     monkeypatch.setenv(model_tiers.SETTING, str(custom))
 
     assert route.route("coding", "size-m", quota_rows=[]) == {
-        "tier": "tier1", "model": "opencode-go/custom", "effort": "high"
+        "tier": "tier1", "provider": "opencode-go", "effort": "high"
     }
     with pytest.raises(route.RouteInputError, match="unknown category 'prose'") as caught:
         route.route("prose", "size-m", quota_rows=[])
     assert str(custom) in str(caught.value)
     assert "coding" in str(caught.value)
-    with pytest.raises(route.RouteInputError, match="no tier at or above 'tier2'") as caught:
-        route.route("coding", "size-l", quota_rows=[])
-    assert str(custom) in str(caught.value)
 
 
 def test_unavailable_bmo_reports_missing_fallback_tier(tmp_path, monkeypatch):
     custom = tmp_path / "bmo-tiers.json"
     _write_tiers(custom, {
-        "coding": {"tiers": {"tier0": [{"model": "bmo:qwen", "effort": "low"}]}}
+        "coding": {"tiers": {"tier0": [{"provider": "bmo", "effort": "low"}]}}
     })
     monkeypatch.setenv(model_tiers.SETTING, str(custom))
 
@@ -54,8 +51,8 @@ def test_unavailable_bmo_reports_missing_fallback_tier(tmp_path, monkeypatch):
     [
         ([], "expected a JSON object"),
         ({"coding": {}}, "needs a non-empty 'tiers' object"),
-        ({"coding": {"tiers": {"tier1": [{"model": "custom"}]}}}, "needs an effort"),
-        ({"coding": {"tiers": {"tier1": [{"model": "custom", "effort": []}]}}}, "needs an effort"),
+        ({"coding": {"tiers": {"tier1": [{"provider": "claude"}]}}}, "needs an effort"),
+        ({"coding": {"tiers": {"tier1": [{"provider": "claude", "effort": []}]}}}, "needs an effort"),
     ],
 )
 def test_load_rejects_bad_shapes_with_the_path(tmp_path, monkeypatch, value, detail):
@@ -71,7 +68,7 @@ def test_load_rejects_bad_shapes_with_the_path(tmp_path, monkeypatch, value, det
 def _row_keys(config):
     """(category, tier, provider, effort) for each entry in the file."""
     return [
-        (category, tier, route.provider_for_model(entry["model"]), entry["effort"])
+        (category, tier, route.provider_for_model(entry["provider"]), entry["effort"])
         for category, row in config.items()
         if isinstance(row, dict) and "tiers" in row
         for tier, entries in row["tiers"].items()

@@ -1778,7 +1778,7 @@ def start_loop(
         ) == "unknown":
             message = (
                 "OMP requires --provider or --model with a provider, so Lupin can "
-                "watch quota; for example --model openai-codex/gpt-5.6-luna"
+                "watch quota; for example --model openai-codex/MODEL"
             )
             _log_event(
                 repo, {"run_id": run_id}, "error",
@@ -1787,7 +1787,7 @@ def start_loop(
             return False, message
         if selected == "claude" and model is None:
             message = (
-                "Claude requires --model; for example --model claude-sonnet-5-5"
+                "Claude requires --model; for example --model MODEL"
             )
             _log_event(
                 repo, {"run_id": run_id}, "error",
@@ -2193,8 +2193,7 @@ def _renew_claims(repo: str, holder: str, stop: threading.Event) -> None:
 def _bmo_model(model: object) -> bool:
     """True when `model` names bmo.
 
-    `model-tiers.json` spells the pick `bmo:MODEL`; omp, and therefore the
-    `--model` a loop carries, spells the same model `bmo/MODEL`.
+    A selector is `bmo:MODEL` or `bmo/MODEL`.
     """
     return isinstance(model, str) and model.startswith(("bmo:", "bmo/"))
 

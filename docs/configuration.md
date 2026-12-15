@@ -50,7 +50,7 @@ Sources: `cli.py` (`_redis_args`, `_redis_conn_args`,
 (`resolve_connection`, `_redis_password`), `debrief.py`
 (`_redis_connection`), `loop_runtime.py` (`_redis_kwargs`).
 
-The fleet group is these commands: `fetch-models`, `fetch-benchmarks`,
+The fleet group is these commands: `fetch-models`,
 `quota`, `ledger`, `serve`, `heartbeat`, `drain`, `undrain`, `machines`,
 `place`, `run`, `fleet-run`, `loops`, `stop`, `peek`, `attach`,
 `schedule`, `pause`, and `resume`.
@@ -476,13 +476,9 @@ key wins over the directory.
 
 - **Purpose**: a JSON file with the model tiers for routing.
 - **Default**: the bundled file `src/lupin/model-tiers.json`.
-- **Effect**: `route`, `review-route`, the Models page, and the benchmark
-  fallback read this file. An empty value is an error:
-  `LUPIN_MODEL_TIERS must name a file`. The file format is in `README.md`.
-  On quota fallback, `route` needs a live price snapshot no more than seven
-  days old. It uses only a model whose known input, output, and cache prices
-  are no higher than the blocked model. If prices are missing or unclear,
-  `route` waits for quota. Run `lupin fetch-models` to refresh the snapshot.
+- **Effect**: `route`, `review-route`, and the Models page read this file. An
+  empty value is an error: `LUPIN_MODEL_TIERS must name a file`. The file format
+  is in `README.md`.
 - **Read by**: `src/lupin/model_tiers.py` (`path`, `load`),
   `src/lupin/serve.py` (`_model_tiers_path`).
 - **Set by**: the user.

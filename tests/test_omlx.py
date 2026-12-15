@@ -6,26 +6,26 @@ import pytest
 
 from lupin import free_gate, loop_runtime, route, slots_redis
 
-OMLX = "omlx/Qwen3.8-27B-4bit"
+OMLX = "omlx/local"
 
 
 def _pick(size, *, on, **kwargs):
     return route.route(
         "coding", size, omlx_available=on, quota_rows=[], **kwargs
-    )["model"]
+    )["provider"]
 
 
 def test_route_picks_the_mac_only_after_bmo_for_small_tasks():
-    assert _pick("size-s", on=True).startswith("bmo:")
-    assert _pick("size-s", on=True, bmo_available=False) == OMLX
-    assert _pick("size-s", on=True, excluded_providers=["bmo"]) == OMLX
-    assert _pick("size-s", on=False, bmo_available=False) != OMLX
-    assert _pick("size-m", on=True, bmo_available=False) != OMLX
+    assert _pick("size-s", on=True) == "bmo"
+    assert _pick("size-s", on=True, bmo_available=False) == "omlx"
+    assert _pick("size-s", on=True, excluded_providers=["bmo"]) == "omlx"
+    assert _pick("size-s", on=False, bmo_available=False) != "omlx"
+    assert _pick("size-m", on=True, bmo_available=False) != "omlx"
 
 
 def test_route_does_not_check_health_when_bmo_is_the_pick(monkeypatch):
     monkeypatch.setattr(route, "omlx_healthy", lambda: pytest.fail("checked"))
-    assert route.route("coding", "size-s", quota_rows=[])["model"].startswith("bmo:")
+    assert route.route("coding", "size-s", quota_rows=[])["provider"] == "bmo"
 
 
 def test_gate_holds_one_slot_and_falls_to_the_next_pick(
@@ -41,9 +41,9 @@ def test_gate_holds_one_slot_and_falls_to_the_next_pick(
         )
 
     first, second = gate("first"), gate("second")
-    assert first["pick"]["model"] == OMLX
+    assert first["pick"]["provider"] == "omlx"
     assert first["lease"] == "omlx:first"
-    assert second["pick"]["model"] != OMLX
+    assert second["pick"]["provider"] != "omlx"
     assert second["lease"] is None
     slots_redis.release(first["lease"], **connection)
 

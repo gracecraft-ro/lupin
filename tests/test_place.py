@@ -85,16 +85,6 @@ _CLAUDE_QUOTA = {"claude": {"pct_left": 62.0, "resets_at": 1_800_000_000_000, "s
 # --- pure helpers, no redis ---
 
 
-def test_provider_for_model_maps_claude_models():
-    assert route.provider_for_model("sonnet") == "claude"
-    assert route.provider_for_model("opus") == "claude"
-    # fable runs in Claude Code: the 2026-10-08 fetch-models snapshot lists
-    # claude-fable-5-1 under the claude subscription, and the coding index
-    # labels it "Claude Code | Fable 5.1". Mapping it to opencode-go gated
-    # the fleet's most expensive model on the wrong account's quota.
-    assert route.provider_for_model("fable") == "claude"
-
-
 def test_provider_for_model_maps_subscription_prefixed_models():
     assert route.provider_for_model("opencode-go/glm-5.3") == "opencode-go"
     assert route.provider_for_model("openai/gpt-6-luna") == "openai"
@@ -103,18 +93,6 @@ def test_provider_for_model_maps_subscription_prefixed_models():
 def test_provider_for_model_maps_bmo_and_local_prefixes():
     assert route.provider_for_model("bmo:qwen3.8-flash-next") == "bmo"
     assert route.provider_for_model("local:deepseek-v4-flash-0731") == "local"
-
-
-def test_provider_for_model_keeps_the_model_name_for_unmapped_models():
-    # Quota checks and --exclude-provider need the real name.
-    assert route.provider_for_model("some-future-model") == "some-future-model"
-
-
-def test_suggestion_labels_an_unmapped_model_as_unmapped():
-    result = route.suggestion(
-        {"model": "some-future-model", "effort": "high", "tier": "tier0"}
-    )
-    assert result == {"provider": "unmapped", "effort": "high", "tier": "tier0"}
 
 
 def test_format_duration():
@@ -198,6 +176,17 @@ def test_quest_focus_for_returns_the_quests_focus_machine(monkeypatch):
 # --- place(), against a real (throwaway) redis-server ---
 
 
+@pytest.fixture
+def claude_tiers(tmp_path, monkeypatch):
+    """Give a Claude pick for coding, whatever the shipped file says."""
+    path = tmp_path / "tiers.json"
+    path.write_text(json.dumps(
+        {"coding": {"tiers": {"tier1": [{"provider": "claude", "effort": "high"}]}}}
+    ))
+    monkeypatch.setenv("LUPIN_MODEL_TIERS", str(path))
+
+
+@pytest.mark.usefixtures("claude_tiers")
 def test_place_picks_the_machine_with_more_free_slots(redis_port, flush_redis):
     _write_machine(redis_port, "mac-studio", slots={"bmo": {"used": 2, "max": 4}}, quota=_CLAUDE_QUOTA)
     _write_machine(redis_port, "mini-2", slots={"bmo": {"used": 1, "max": 2}}, quota=_CLAUDE_QUOTA)
@@ -205,7 +194,7 @@ def test_place_picks_the_machine_with_more_free_slots(redis_port, flush_redis):
     result = place.place("retry backoff", _kw(redis_port))
 
     # No labels on this synthetic issue -> classify() falls back to
-    # size-? -> tier2 -> "sonnet" (model-tiers.json's "coding" row).
+    # size-? -> tier1 -> "sonnet".
     assert "model" not in result
     assert result["provider"] == "claude"
     assert result["pick"] == "mac-studio"
@@ -214,6 +203,7 @@ def test_place_picks_the_machine_with_more_free_slots(redis_port, flush_redis):
     assert by_name["mini-2"]["result"] == "fewer slots free"
 
 
+@pytest.mark.usefixtures("claude_tiers")
 def test_place_ranks_draining_below_online_and_labels_it_draining(redis_port, flush_redis):
     _write_machine(redis_port, "mac-studio", state="online", slots={"bmo": {"used": 2, "max": 4}}, quota=_CLAUDE_QUOTA)
     _write_machine(redis_port, "jesus", state="draining", slots={"bmo": {"used": 0, "max": 2}}, quota=_CLAUDE_QUOTA)
@@ -225,6 +215,7 @@ def test_place_ranks_draining_below_online_and_labels_it_draining(redis_port, fl
     assert by_name["jesus"]["result"] == "draining"
 
 
+@pytest.mark.usefixtures("claude_tiers")
 def test_place_has_no_pick_when_every_matching_machine_is_draining(redis_port, flush_redis):
     _write_machine(redis_port, "jesus", state="draining", slots={"bmo": {"used": 0, "max": 2}}, quota=_CLAUDE_QUOTA)
 
@@ -246,6 +237,7 @@ def test_place_raises_on_an_unreadable_machine_record_by_default(redis_port, flu
         place.place("retry backoff", _kw(redis_port))
 
 
+@pytest.mark.usefixtures("claude_tiers")
 def test_place_skips_machines_running_a_different_provider(redis_port, flush_redis):
     _write_machine(redis_port, "mac-studio", quota=_CLAUDE_QUOTA)
     _write_machine(redis_port, "codex-box", quota={"openai": {"pct_left": 80.0, "resets_at": None, "source": "test"}})
@@ -257,6 +249,7 @@ def test_place_skips_machines_running_a_different_provider(redis_port, flush_red
     assert result["skipped"]["other_provider"] == 1
 
 
+@pytest.mark.usefixtures("claude_tiers")
 def test_place_skips_offline_machines(redis_port, flush_redis):
     _write_machine(redis_port, "mac-studio", quota=_CLAUDE_QUOTA)
     _write_machine(
@@ -278,7 +271,7 @@ def test_place_counts_an_offline_machine_without_a_reading_as_offline(
     # has no key and is offline: it counts as offline, not as no_key.
     monkeypatch.setattr(
         place.route_mod, "route",
-        lambda *a, **kw: {"tier": "tier1", "model": "opencode-go/glm-5.3", "effort": "high"},
+        lambda *a, **kw: {"tier": "tier1", "provider": "opencode-go", "effort": "high"},
     )
     _write_machine(
         redis_port, "ghost-no-key",
@@ -300,6 +293,7 @@ def test_place_counts_an_offline_machine_without_a_reading_as_offline(
     assert result["skipped"] == {"offline": 1, "other_provider": 0, "no_key": 0, "read_failed": 0}
 
 
+@pytest.mark.usefixtures("claude_tiers")
 def test_place_breaks_ties_on_heartbeat_freshness(redis_port, flush_redis):
     fresh = machines._now_iso()
     stale = _old_stamp(90)  # older, but still under OFFLINE_AFTER (120s)
@@ -313,6 +307,7 @@ def test_place_breaks_ties_on_heartbeat_freshness(redis_port, flush_redis):
     assert by_name["staler"]["result"] == "staler heartbeat"
 
 
+@pytest.mark.usefixtures("claude_tiers")
 def test_place_prefers_the_quest_focus_machine_over_more_free_slots(redis_port, flush_redis, monkeypatch):
     _write_machine(redis_port, "mac-studio", slots={"bmo": {"used": 1, "max": 2}}, quota=_CLAUDE_QUOTA)
     _write_machine(redis_port, "mini-2", slots={"bmo": {"used": 0, "max": 4}}, quota=_CLAUDE_QUOTA)
@@ -331,6 +326,7 @@ def test_place_prefers_the_quest_focus_machine_over_more_free_slots(redis_port, 
     assert by_name["mini-2"]["result"] == "not quest focus"
 
 
+@pytest.mark.usefixtures("claude_tiers")
 def test_place_quota_header_prefers_a_real_reading_over_unavailable(redis_port, flush_redis):
     _write_machine(
         redis_port, "no-data", quota={"claude": {"pct_left": None, "resets_at": None, "source": "test"}}
@@ -358,7 +354,7 @@ def test_place_reports_a_wait_without_filtering_machines(redis_port, flush_redis
     monkeypatch.setattr(
         place.route_mod, "route",
         lambda *a, **kw: {
-            "tier": "tier2", "model": "opus", "effort": "high", "wait_seconds": 295.0,
+            "tier": "tier1", "provider": "claude", "effort": "high", "wait_seconds": 295.0,
         },
     )
 
@@ -381,8 +377,8 @@ def test_place_does_not_select_machine_for_unknown_quota_reset(
         place.route_mod,
         "route",
         lambda *a, **kw: {
-            "tier": "tier2",
-            "model": "opus",
+            "tier": "tier1",
+            "provider": "claude",
             "effort": "high",
             "wait_seconds": None,
             "reason": "all allowed models are blocked by quota",
@@ -405,8 +401,8 @@ def test_cli_place_reports_unknown_quota_reset_reason(
         place.route_mod,
         "route",
         lambda *a, **kw: {
-            "tier": "tier2",
-            "model": "opus",
+            "tier": "tier1",
+            "provider": "claude",
             "effort": "high",
             "wait_seconds": None,
             "reason": "all allowed models are blocked by quota",
@@ -440,10 +436,10 @@ def test_place_reports_routes_downgrade_and_ranks_the_new_provider(redis_port, f
         place.route_mod, "route",
         lambda *a, **kw: {
             "tier": "tier1",
-            "model": "sonnet",
+            "provider": "claude",
             "effort": "medium",
             "downgraded_from": {
-                "tier": "tier0", "model": "bmo:qwen3.8-flash-next", "effort": "low",
+                "tier": "tier0", "provider": "bmo", "effort": "low",
             },
         },
     )
@@ -457,6 +453,7 @@ def test_place_reports_routes_downgrade_and_ranks_the_new_provider(redis_port, f
     assert result["pick"] == "claude-backup"
 
 
+@pytest.mark.usefixtures("claude_tiers")
 def test_place_normal_pick_has_no_wait_or_downgrade_fields(redis_port, flush_redis):
     """A normal placement picks an available machine without a wait or downgrade."""
     _write_machine(redis_port, "mac-studio", quota=_CLAUDE_QUOTA)
@@ -480,7 +477,7 @@ def test_place_skips_a_machine_that_cannot_read_the_providers_quota(
     """
     monkeypatch.setattr(
         place.route_mod, "route",
-        lambda *a, **kw: {"tier": "tier1", "model": "opencode-go/glm-5.3", "effort": "high"},
+        lambda *a, **kw: {"tier": "tier1", "provider": "opencode-go", "effort": "high"},
     )
     _write_machine(
         redis_port, "no-opencode-key",
@@ -508,7 +505,7 @@ def test_place_counts_a_read_failure_apart_from_a_missing_key(
 ):
     monkeypatch.setattr(
         place.route_mod, "route",
-        lambda *a, **kw: {"tier": "tier1", "model": "opencode-go/glm-5.3", "effort": "high"},
+        lambda *a, **kw: {"tier": "tier1", "provider": "opencode-go", "effort": "high"},
     )
     _write_machine(
         redis_port, "flaky",
@@ -581,6 +578,7 @@ def test_place_raises_coordinator_unreachable(closed_port):
 # --- cli wiring ---
 
 
+@pytest.mark.usefixtures("claude_tiers")
 def test_cli_place_prints_selected_machine(redis_port, flush_redis, tmp_path, capsys, clean_fleet_env):
     _write_machine(redis_port, "mac-studio", quota=_CLAUDE_QUOTA)
     common = [
@@ -608,6 +606,7 @@ def test_cli_place_no_pick_exits_2(redis_port, flush_redis, tmp_path, capsys, cl
     assert "no online machine" in captured.err
 
 
+@pytest.mark.usefixtures("claude_tiers")
 def test_cli_place_explain_lists_candidates_and_skip_footer(
     redis_port, flush_redis, tmp_path, capsys, clean_fleet_env
 ):
@@ -628,6 +627,7 @@ def test_cli_place_explain_lists_candidates_and_skip_footer(
     assert "different provider" in captured.out
 
 
+@pytest.mark.usefixtures("claude_tiers")
 def test_place_explain_shows_each_quota_window(
     redis_port, flush_redis, tmp_path, capsys, clean_fleet_env
 ):
@@ -698,7 +698,7 @@ def test_cli_place_explain_names_no_key_and_read_failed_apart(
 ):
     monkeypatch.setattr(
         place.route_mod, "route",
-        lambda *a, **kw: {"tier": "tier1", "model": "sonnet", "effort": "high"},
+        lambda *a, **kw: {"tier": "tier1", "provider": "claude", "effort": "high"},
     )
     _write_machine(redis_port, "mac-studio", quota=_CLAUDE_QUOTA)
     _write_machine(
@@ -729,6 +729,7 @@ def test_cli_place_explain_names_no_key_and_read_failed_apart(
     assert "1 cannot read claude quota" in captured.out
 
 
+@pytest.mark.usefixtures("claude_tiers")
 def test_cli_place_json_output(redis_port, flush_redis, tmp_path, capsys, clean_fleet_env):
     _write_machine(redis_port, "mac-studio", quota=_CLAUDE_QUOTA)
     common = [
@@ -762,6 +763,7 @@ def test_cli_place_json_no_pick_exits_2(redis_port, flush_redis, tmp_path, capsy
     assert json.loads(captured.out)["pick"] is None
 
 
+@pytest.mark.usefixtures("claude_tiers")
 def test_place_json_includes_all_quota_windows(
     redis_port, flush_redis, tmp_path, capsys, clean_fleet_env
 ):

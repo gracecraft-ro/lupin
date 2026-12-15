@@ -202,7 +202,7 @@ Use `-f event=REQUEST_CHANGES` when the review asks for changes. If your login
 opened the PR, post `COMMENT` and ask the owner for a formal review in a `Loop:`
 PR comment.
 
-1. After a blocking verdict, start a fix subagent. Most tasks can be handled by Luna or Haiku. Be explicit about what level of effort you want.
+1. After a blocking verdict, start a fix subagent. Most tasks can be handled by a low-cost model. Be explicit about what level of effort you want.
 2. Give it a brief with the PR, branch, remote, findings, and gate output. Tell
    it to follow `/ship` for the fix, gate, and screenshots. Use the PR-branch
    worktree steps in the `delegation-loop` skill; it pushes to the same branch.

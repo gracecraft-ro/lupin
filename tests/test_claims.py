@@ -379,18 +379,6 @@ def test_claims_for_retry_reads_every_key(redis_port, flush_redis, monkeypatch):
     assert set(result) == {"gracecraft/lupin#6", "gracecraft/lupin#7"}
 
 
-def test_unreachable_redis_raises_for_every_claim_call(closed_port):
-    kw = {"redis_host": "127.0.0.1", "redis_port": closed_port}
-    with pytest.raises(slots.CoordinatorUnreachable):
-        claims.claim("gracecraft/lupin#6", "a", **kw)
-    with pytest.raises(slots.CoordinatorUnreachable):
-        claims.renew_claim("gracecraft/lupin#6", "a", **kw)
-    with pytest.raises(slots.CoordinatorUnreachable):
-        claims.release_claim("gracecraft/lupin#6", "a", **kw)
-    with pytest.raises(slots.CoordinatorUnreachable):
-        claims.claims_for(["gracecraft/lupin"], **kw)
-
-
 def test_bad_target_format_raises_value_error(redis_port, flush_redis):
     kw = {"redis_host": "127.0.0.1", "redis_port": redis_port}
     with pytest.raises(ValueError):

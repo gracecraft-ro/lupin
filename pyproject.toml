@@ -18,7 +18,7 @@ lupin = "lupin.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-lupin = ["model-tiers.json", "benchmark-data.json"]
+lupin = ["model-tiers.json"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]
